@@ -4,7 +4,9 @@
 //! artifacts and runs bounded probes, but its durable outputs are the types in
 //! [`crate::contract`]; there is no second serialized evidence model.
 
+mod aapcs;
 mod analyze;
+mod arm;
 mod certify;
 mod error;
 mod inspect;
@@ -25,6 +27,6 @@ pub use probe::{
 };
 pub use resolve::{LibraryPreference, NativeResolution, NativeResolver, ResolverConfiguration};
 pub use validate::{
-    AbiDimension, AbiShapeEvidence, ReturnConvention, StrictDeclarationRequest,
+    AapcsLocation, AbiDimension, AbiShapeEvidence, ReturnConvention, StrictDeclarationRequest,
     StrictEvidenceValidator, ValuePassing,
 };

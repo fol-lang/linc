@@ -28,6 +28,8 @@ use super::error::{io_error, NativeError, NativeResult};
 
 pub const OBJECT_PARSER_VERSION: &str = "object-0.37.3+linc-elf-v1";
 const TOOL_VERSION: &str = "linc-native-inspection-v1/object-0.37.3";
+const ARM_PARSER_VERSION: &str = "object-0.37.3+linc-arm-eabi-v1";
+const ARM_TOOL_VERSION: &str = "linc-native-inspection-arm-eabi-v1/object-0.37.3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InspectionLimits {
@@ -189,16 +191,30 @@ impl NativeInspector {
         provenance: ProviderProvenance,
         requested_target: &TargetSpec,
     ) -> NativeResult<ArtifactInspection> {
-        if requested_target.operating_system() != OperatingSystem::Linux
-            || requested_target.object_format() != ObjectFormat::Elf
+        let cortex_m = super::arm::is_cortex_m4_base(requested_target);
+        if !cortex_m
+            && (requested_target.operating_system() != OperatingSystem::Linux
+                || requested_target.object_format() != ObjectFormat::Elf)
         {
             return Err(NativeError::UnsupportedArtifact {
                 path: path.to_path_buf(),
                 detail: format!(
-                    "the certified native-inspection tier requires Linux ELF, got {:?}/{:?}",
+                    "native inspection requires Linux ELF or the Cortex-M4 EABI profile, got {:?}/{:?}",
                     requested_target.operating_system(),
                     requested_target.object_format()
                 ),
+            });
+        }
+        if cortex_m
+            && !matches!(
+                expected_kind,
+                ArtifactKind::Object | ArtifactKind::StaticLibrary
+            )
+        {
+            return Err(NativeError::UnsupportedArtifact {
+                path: path.to_path_buf(),
+                detail: "Cortex-M providers must be relocatable objects or static archives"
+                    .to_owned(),
             });
         }
         let canonical_path = fs::canonicalize(path)
@@ -250,9 +266,9 @@ impl NativeInspector {
             detail: error.to_string(),
         })?;
         let parsed = match file_kind {
-            FileKind::Archive => self.parse_archive(&canonical_path, &bytes)?,
+            FileKind::Archive => self.parse_archive(&canonical_path, &bytes, cortex_m)?,
             FileKind::Elf32 | FileKind::Elf64 => {
-                self.parse_elf(&canonical_path, &bytes, 0, None)?
+                self.parse_elf(&canonical_path, &bytes, 0, None, cortex_m)?
             }
             _ => {
                 return Err(NativeError::UnsupportedArtifact {
@@ -311,7 +327,7 @@ impl NativeInspector {
             provenance,
             observed_target,
         })?;
-        let inspection = inspection_provenance(file_kind)?;
+        let inspection = inspection_provenance(file_kind, cortex_m)?;
         Ok(ArtifactInspection {
             artifact,
             inspection,
@@ -321,7 +337,12 @@ impl NativeInspector {
         })
     }
 
-    fn parse_archive(&self, path: &Path, bytes: &[u8]) -> NativeResult<ParsedArtifact> {
+    fn parse_archive(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        cortex_m: bool,
+    ) -> NativeResult<ParsedArtifact> {
         let archive = ArchiveFile::parse(bytes).map_err(|error| NativeError::CorruptArtifact {
             path: path.to_path_buf(),
             detail: error.to_string(),
@@ -369,8 +390,13 @@ impl NativeInspector {
                     detail: "archive symbol-table identity overflow".to_owned(),
                 }
             })?;
-            let parsed =
-                self.parse_elf(path, member_bytes, table_base, Some(member_name.to_vec()))?;
+            let parsed = self.parse_elf(
+                path,
+                member_bytes,
+                table_base,
+                Some(member_name.to_vec()),
+                cortex_m,
+            )?;
             if parsed.object_kind != ObjectKind::Relocatable {
                 return Err(NativeError::UnsupportedArtifact {
                     path: path.to_path_buf(),
@@ -415,6 +441,7 @@ impl NativeInspector {
         bytes: &[u8],
         table_base: u32,
         archive_member: Option<Vec<u8>>,
+        cortex_m: bool,
     ) -> NativeResult<ParsedArtifact> {
         let kind = FileKind::parse(bytes).map_err(|error| NativeError::CorruptArtifact {
             path: path.to_path_buf(),
@@ -435,6 +462,9 @@ impl NativeInspector {
                 path: path.to_path_buf(),
                 detail: "only ELF object members are certified".to_owned(),
             });
+        }
+        if cortex_m {
+            super::arm::validate_provider(path, &file, archive_member.as_deref())?;
         }
         let facts = TargetFacts {
             architecture: map_architecture(file.architecture()).ok_or_else(|| {
@@ -528,23 +558,35 @@ struct VersionInfo {
     is_default: bool,
 }
 
-fn inspection_provenance(kind: FileKind) -> NativeResult<InspectionProvenance> {
-    let implementation =
-        ContentFingerprint::from_content(b"follang.linc.native-inspection.object-0.37.3.elf-v1");
+fn inspection_provenance(kind: FileKind, cortex_m: bool) -> NativeResult<InspectionProvenance> {
+    let (tool_version, parser_version, identity) = if cortex_m {
+        (
+            ARM_TOOL_VERSION,
+            ARM_PARSER_VERSION,
+            b"follang.linc.native-inspection.object-0.37.3.arm-eabi-v1".as_slice(),
+        )
+    } else {
+        (
+            TOOL_VERSION,
+            OBJECT_PARSER_VERSION,
+            b"follang.linc.native-inspection.object-0.37.3.elf-v1".as_slice(),
+        )
+    };
+    let implementation = ContentFingerprint::from_content(identity);
     let tool = InspectionToolIdentity::try_new(
         InspectionToolKind::ObjectCrate,
-        TOOL_VERSION.to_owned(),
+        tool_version.to_owned(),
         implementation,
     )?;
     let mut parsers = vec![InspectionParserIdentity::try_new(
         InspectionParserKind::Elf,
-        OBJECT_PARSER_VERSION.to_owned(),
+        parser_version.to_owned(),
         implementation,
     )?];
     if kind == FileKind::Archive {
         parsers.push(InspectionParserIdentity::try_new(
             InspectionParserKind::Archive,
-            OBJECT_PARSER_VERSION.to_owned(),
+            parser_version.to_owned(),
             implementation,
         )?);
     }

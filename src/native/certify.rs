@@ -1,4 +1,4 @@
-//! LINC-owned production certification for the initial GNU SysV64 profile.
+//! LINC-owned production certification for GNU SysV64 and Cortex-M base AAPCS.
 //!
 //! The public boundary accepts only a checked analysis request and an explicit
 //! compiler toolchain.  Source rendering, compiler invocation, object decoding,
@@ -10,15 +10,14 @@ use std::{
     str::FromStr,
 };
 
-use object::{Object, ObjectSection, ObjectSymbol};
+use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget};
 use parc::contract::{
-    Architecture, ArrayBound, BitWidth, CDataModelClass, CFloatingType, CFunctionType,
-    CIntegerType, CType, CTypeKind, CallingConvention, CharTypeSignedness, ChildId,
-    ClosureRequirement, CompilerFamily, CompilerIdentity, CompleteSourcePackage, DeclarationId,
-    Endian, EnumValue, Environment, ExactInteger, ExtensionFamily, FunctionPrototype,
-    LanguageStandard, Linkage, ObjectFormat, OperatingSystem, RecordCompleteness, RecordKind,
-    Signedness, SourceDeclarationKind, SourceEnum, SourceField, SourceFunction, SourceRecord,
-    TargetSpec, TypeQualifiers,
+    Architecture, ArrayBound, BitWidth, CDataModelClass, CFloatingType, CIntegerType, CType,
+    CTypeKind, CallingConvention, CharTypeSignedness, ChildId, ClosureRequirement, CompilerFamily,
+    CompilerIdentity, CompleteSourcePackage, DeclarationId, Endian, EnumValue, Environment,
+    ExactInteger, ExtensionFamily, FunctionPrototype, LanguageStandard, Linkage, ObjectFormat,
+    OperatingSystem, RecordCompleteness, RecordKind, Signedness, SourceDeclarationKind, SourceEnum,
+    SourceField, SourceFunction, SourceRecord, TargetSpec, TypeQualifiers,
 };
 
 use crate::contract::{
@@ -31,6 +30,7 @@ use crate::contract::{
 };
 
 use super::{
+    arm,
     probe::{compile_owned_probe, observe_certification_compiler, OwnedProbeCompilation},
     sysv::{classify_sysv64_callable, sysv64_parameter_layout, sysv64_return_layout},
     AbiDimension, AbiShapeEvidence, EnvironmentSetting, NativeAnalysisInput,
@@ -169,9 +169,21 @@ fn validate_certified_target(target: &TargetSpec) -> NativeResult<()> {
         && target.c_data_model().char_bit == 8
         && target.c_data_model().pointer_layout.storage_bits == 64
         && target.c_data_model().pointer_layout.alignment_bits == 64;
-    if !profile {
+    let arm_profile = arm::is_cortex_m4_base(target)
+        && target.language_standard() == LanguageStandard::C17
+        && target.extension_profile().family == ExtensionFamily::Gnu
+        && target.extension_profile().enabled.is_empty()
+        && target.compiler().family() == CompilerFamily::Gcc
+        && target.compiler().reported_target() == "arm-none-eabi"
+        && target.sysroot().is_none()
+        && target.c_data_model().class == CDataModelClass::ILP32
+        && target.c_data_model().char_bit == 8
+        && target.c_data_model().pointer_layout.storage_bits == 32
+        && target.c_data_model().pointer_layout.alignment_bits == 32
+        && arm::gcc_base_profile(target);
+    if !profile && !arm_profile {
         return Err(NativeError::UnsupportedProbeType {
-            detail: "the certification profile is exactly C17 GNU x86_64 linux-gnu or linux-musl ELF LP64 with -m64 and no sysroot".to_owned(),
+            detail: "certification requires GNU C17 SysV64 Linux ELF LP64, or freestanding GCC Cortex-M4 Thumb EABI ILP32 with base AAPCS, without a sysroot".to_owned(),
         });
     }
     Ok(())
@@ -329,6 +341,11 @@ impl<'a> CertificationPlan<'a> {
                 detail: "certification closure exceeds its field bound".to_owned(),
             });
         }
+        if arm::is_cortex_m4_base(source.source().target()) && !enums.is_empty() {
+            return Err(unsupported_type(
+                "Cortex-M enum layout requires matching provider enum ABI evidence",
+            ));
+        }
         let plan = Self {
             source,
             declaration_ordinals,
@@ -387,7 +404,10 @@ impl<'a> CertificationPlan<'a> {
             }
         }
         for function in &self.functions {
-            validate_function_profile(function.function)?;
+            self.validate_prototype(
+                function.function.prototype,
+                &function.function.calling_convention,
+            )?;
             self.validate_type(&function.function.return_type, &mut BTreeSet::new())?;
             for parameter in &function.function.parameters {
                 self.validate_type(
@@ -468,7 +488,7 @@ impl<'a> CertificationPlan<'a> {
                 self.validate_type(element, aliases)
             }
             CTypeKind::Function(function) => {
-                validate_function_type_profile(function)?;
+                self.validate_prototype(function.prototype, &function.calling_convention)?;
                 self.validate_type(&function.return_type, aliases)?;
                 for parameter in &function.parameters {
                     self.validate_type(&self.adjusted_parameter(&parameter.ty), aliases)?;
@@ -541,32 +561,32 @@ fn unsupported_type(detail: impl Into<String>) -> NativeError {
     }
 }
 
-fn validate_function_profile(function: &SourceFunction) -> NativeResult<()> {
-    validate_prototype(function.prototype, &function.calling_convention)
-}
-
-fn validate_function_type_profile(function: &CFunctionType) -> NativeResult<()> {
-    validate_prototype(function.prototype, &function.calling_convention)
-}
-
-fn validate_prototype(
-    prototype: FunctionPrototype,
-    convention: &CallingConvention,
-) -> NativeResult<()> {
-    if !matches!(prototype, FunctionPrototype::Prototyped { variadic: false }) {
-        return Err(unsupported_type(
-            "variadic and unprototyped functions are outside the certified profile",
-        ));
+impl CertificationPlan<'_> {
+    fn validate_prototype(
+        &self,
+        prototype: FunctionPrototype,
+        convention: &CallingConvention,
+    ) -> NativeResult<()> {
+        if !matches!(prototype, FunctionPrototype::Prototyped { variadic: false }) {
+            return Err(unsupported_type(
+                "variadic and unprototyped functions are outside the certified profile",
+            ));
+        }
+        let allowed = if arm::is_cortex_m4_base(self.source.source().target()) {
+            super::aapcs::convention_supported(convention)
+        } else {
+            matches!(
+                convention,
+                CallingConvention::C | CallingConvention::Cdecl | CallingConvention::SysV64
+            )
+        };
+        if !allowed {
+            return Err(unsupported_type(
+                "function calling convention is incompatible with the certification profile",
+            ));
+        }
+        Ok(())
     }
-    if !matches!(
-        convention,
-        CallingConvention::C | CallingConvention::Cdecl | CallingConvention::SysV64
-    ) {
-        return Err(unsupported_type(
-            "the initial profile accepts only C, cdecl, and SysV64 call conventions",
-        ));
-    }
-    Ok(())
 }
 
 impl CertificationPlan<'_> {
@@ -639,6 +659,21 @@ impl CertificationPlan<'_> {
             "_Static_assert(((char)-1 < 0) == {}, \"plain char signedness\");\n",
             u8::from(signed_char)
         ));
+        if arm::is_cortex_m4_base(self.source.source().target()) {
+            source.push_str("#if !defined(__ARM_ARCH_7EM__) || !defined(__thumb__) || !defined(__ARM_PCS) || defined(__ARM_PCS_VFP) || __STDC_HOSTED__ != 0\n#error expected Cortex-M4 base PCS\n#endif\n");
+            source.push_str("_Static_assert(__CHAR_BIT__ == 8, \"char width\");\n");
+            for (name, layout) in [
+                ("__WCHAR_TYPE__", model.wchar_layout),
+                ("__SIZE_TYPE__", model.size_t_layout),
+                ("__PTRDIFF_TYPE__", model.ptrdiff_t_layout),
+            ] {
+                scalar_assert(source, name, layout.scalar);
+                source.push_str(&format!(
+                    "_Static_assert((({name})-1 < 0) == {}, \"{name} signedness\");\n",
+                    u8::from(layout.signedness == Signedness::Signed)
+                ));
+            }
+        }
     }
 
     fn render_enum_definition(&self, source: &mut String, plan: &EnumPlan<'_>) -> NativeResult<()> {
@@ -867,7 +902,7 @@ impl CertificationPlan<'_> {
                 "only nonzero fixed arrays can be rendered",
             )),
             CTypeKind::Function(function) => {
-                validate_function_type_profile(function)?;
+                self.validate_prototype(function.prototype, &function.calling_convention)?;
                 if ty.qualifiers != TypeQualifiers::NONE {
                     return Err(unsupported_type(
                         "qualified function types cannot be rendered",
@@ -1425,7 +1460,9 @@ pub(super) fn certify_input(
             detail: "observed certification toolchain identity differs from TargetSpec".to_owned(),
         });
     }
-    if toolchain.compiler_sysroot().is_some() {
+    if toolchain.compiler_sysroot().is_some()
+        && !arm::is_cortex_m4_base(request.source().source().target())
+    {
         return Err(NativeError::ToolIdentity {
             path: toolchain.compiler_executable().to_path_buf(),
             detail: "the initial certification profile requires an empty compiler sysroot"
@@ -1447,6 +1484,12 @@ pub(super) fn certify_input(
             detail: "compiler resource directory changed after toolchain observation".to_owned(),
         });
     }
+    if compilation.compiler_sysroot.as_deref() != toolchain.compiler_sysroot() {
+        return Err(NativeError::ToolIdentity {
+            path: toolchain.compiler_executable().to_path_buf(),
+            detail: "compiler default sysroot changed after toolchain observation".to_owned(),
+        });
+    }
     let measurements = decode_measurements(&plan, &compilation.object)?;
     construct_certified_input(&plan, measurements, compilation)
 }
@@ -1458,7 +1501,10 @@ fn decode_measurements(
     let file = object::File::parse(object_bytes).map_err(|error| NativeError::ProbeParserGap {
         detail: format!("measurement output is not a parseable object: {error}"),
     })?;
-    if file.format() != object::BinaryFormat::Elf
+    if arm::is_cortex_m4_base(plan.source.source().target()) {
+        arm::validate_provider(Path::new("<owned measurement object>"), &file, None)?;
+        verify_arm_witnesses(plan, &file)?;
+    } else if file.format() != object::BinaryFormat::Elf
         || file.architecture() != object::Architecture::X86_64
         || !file.is_little_endian()
         || !file.is_64()
@@ -1576,6 +1622,79 @@ fn decode_measurements(
     }
     reader.finish()?;
     Ok(measurements)
+}
+
+fn verify_arm_witnesses(plan: &CertificationPlan<'_>, file: &object::File<'_>) -> NativeResult<()> {
+    let mut endpoints = BTreeMap::new();
+    for symbol in file.symbols() {
+        let Ok(name) = symbol.name() else { continue };
+        if !(name.starts_with("linc_callable_witness_")
+            || name.starts_with("linc_callable_target_"))
+        {
+            continue;
+        }
+        if endpoints.insert(name, symbol).is_some() {
+            return Err(parser_gap(format!(
+                "duplicate ARM callable endpoint {name}"
+            )));
+        }
+    }
+    for function in &plan.functions {
+        let witness_name = format!("linc_callable_witness_{}", function.ordinal);
+        let target_name = format!("linc_callable_target_{}", function.ordinal);
+        let witness = endpoints
+            .get(witness_name.as_str())
+            .ok_or_else(|| parser_gap("missing ARM callable witness"))?;
+        let target = endpoints
+            .get(target_name.as_str())
+            .ok_or_else(|| parser_gap("missing ARM callable target"))?;
+        if witness.kind() != object::SymbolKind::Text
+            || witness.address() & 1 == 0
+            || witness.size() == 0
+            || !target.is_undefined()
+        {
+            return Err(parser_gap(format!(
+                "invalid Thumb callable witness {witness_name}"
+            )));
+        }
+        let section = file
+            .section_by_index(
+                witness
+                    .section_index()
+                    .ok_or_else(|| parser_gap("ARM callable witness has no section"))?,
+            )
+            .map_err(|error| {
+                parser_gap(format!("invalid ARM callable witness section: {error}"))
+            })?;
+        let start = (witness.address() & !1)
+            .checked_sub(section.address())
+            .ok_or_else(|| parser_gap("ARM callable witness starts before its section"))?;
+        let end = start
+            .checked_add(witness.size())
+            .ok_or_else(|| parser_gap("ARM callable witness extent overflow"))?;
+        if end > section.size() {
+            return Err(parser_gap("ARM callable witness exceeds its section"));
+        }
+        let count = section
+            .relocations()
+            .filter(|(offset, relocation)| {
+                (start..end).contains(offset)
+                    && relocation.target() == RelocationTarget::Symbol(target.index())
+                    && matches!(
+                        relocation.flags(),
+                        RelocationFlags::Elf {
+                            r_type: object::elf::R_ARM_THM_PC22 | object::elf::R_ARM_THM_JUMP24
+                        }
+                    )
+            })
+            .count();
+        if count != 1 {
+            return Err(parser_gap(format!(
+                "expected one Thumb call from {witness_name} to {target_name}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn extract_unique_symbol<'data>(
@@ -1944,6 +2063,22 @@ fn build_shapes(
     let mut shapes = Vec::with_capacity(plan.functions.len());
     for plan_function in &plan.functions {
         let function = plan_function.function;
+        if arm::is_cortex_m4_base(plan.source.source().target()) {
+            let (params, result, convention) =
+                super::aapcs::classify(plan.source, function, layouts)?;
+            shapes.push(AbiShapeEvidence::try_new(
+                plan_function.declaration,
+                source_fingerprint,
+                target_fingerprint,
+                function.calling_convention.clone(),
+                false,
+                params,
+                result,
+                convention,
+                probe,
+            )?);
+            continue;
+        }
         let classification = classify_sysv64_callable(plan.source, function, layouts)?;
         if classification.parameters().len() != function.parameters.len() {
             return Err(parser_gap(

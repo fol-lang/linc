@@ -23,6 +23,8 @@ pub enum ValuePassing {
     Direct,
     Indirect,
     SplitRegisters,
+    Stack,
+    RegistersAndStack,
     Ignore,
 }
 
@@ -35,6 +37,65 @@ pub enum ReturnConvention {
     RegisterPair,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AapcsLocation {
+    Core {
+        first: u8,
+        words: u8,
+    },
+    Stack {
+        offset_bytes: u64,
+        size_bytes: u64,
+    },
+    CoreAndStack {
+        first: u8,
+        words: u8,
+        // The stacked tail starts at the incoming stack pointer.
+        stack_size_bytes: u64,
+    },
+    IndirectResult {
+        address_register: u8,
+    },
+}
+
+impl AapcsLocation {
+    fn is_valid(self) -> bool {
+        let stack_size = |size: u64| size != 0 && size.is_multiple_of(4);
+        match self {
+            Self::Core { first, words } => words != 0 && u16::from(first) + u16::from(words) <= 4,
+            Self::Stack {
+                offset_bytes,
+                size_bytes,
+            } => {
+                offset_bytes.is_multiple_of(4)
+                    && stack_size(size_bytes)
+                    && offset_bytes.checked_add(size_bytes).is_some()
+            }
+            Self::CoreAndStack {
+                first,
+                words,
+                stack_size_bytes,
+            } => {
+                words != 0
+                    && u16::from(first) + u16::from(words) == 4
+                    && stack_size(stack_size_bytes)
+            }
+            Self::IndirectResult { address_register } => address_register == 0,
+        }
+    }
+
+    pub(super) const fn passing(self) -> ValuePassing {
+        match self {
+            Self::Core { words: 1, .. } => ValuePassing::Direct,
+            Self::Core { .. } => ValuePassing::SplitRegisters,
+            Self::Stack { .. } => ValuePassing::Stack,
+            Self::CoreAndStack { .. } => ValuePassing::RegistersAndStack,
+            Self::IndirectResult { .. } => ValuePassing::Indirect,
+        }
+    }
+}
+
 /// One measured ABI dimension, bound to the exact canonical PARC type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +104,8 @@ pub struct AbiDimension {
     size_bits: u64,
     alignment_bits: u32,
     passing: ValuePassing,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aapcs_location: Option<AapcsLocation>,
 }
 
 impl AbiDimension {
@@ -68,7 +131,24 @@ impl AbiDimension {
             size_bits,
             alignment_bits,
             passing,
+            aapcs_location: None,
         })
+    }
+
+    pub fn try_new_aapcs(
+        ty: &CType,
+        size_bits: u64,
+        alignment_bits: u32,
+        location: AapcsLocation,
+    ) -> NativeResult<Self> {
+        if size_bits == 0 || !location.is_valid() {
+            return Err(NativeError::InvalidPolicy {
+                detail: "invalid base AAPCS value location".to_owned(),
+            });
+        }
+        let mut dimension = Self::try_new(ty, size_bits, alignment_bits, location.passing())?;
+        dimension.aapcs_location = Some(location);
+        Ok(dimension)
     }
 
     pub const fn source_type(&self) -> ContentFingerprint {
@@ -85,6 +165,10 @@ impl AbiDimension {
 
     pub const fn passing(&self) -> ValuePassing {
         self.passing
+    }
+
+    pub const fn aapcs_location(&self) -> Option<AapcsLocation> {
+        self.aapcs_location
     }
 }
 
@@ -520,7 +604,35 @@ impl StrictEvidenceValidator {
             false,
             shape.declaration,
         )?;
-        if source.source().target().triple() == "x86_64-unknown-linux-gnu"
+        if super::arm::is_cortex_m4_base(source.source().target()) {
+            let (parameters, result, convention) =
+                super::aapcs::classify(source, function, layouts)?;
+            if parameters != shape.parameters
+                || result != shape.return_value
+                || convention != shape.return_convention
+            {
+                return Err(abi_error(
+                    shape.declaration,
+                    "callable placement differs from base AAPCS classification",
+                ));
+            }
+        } else if shape
+            .parameters
+            .iter()
+            .chain([&shape.return_value])
+            .any(|dimension| {
+                dimension.aapcs_location.is_some()
+                    || matches!(
+                        dimension.passing,
+                        ValuePassing::Stack | ValuePassing::RegistersAndStack
+                    )
+            })
+        {
+            return Err(abi_error(
+                shape.declaration,
+                "ARM placement requires an ARM AAPCS target",
+            ));
+        } else if source.source().target().triple() == "x86_64-unknown-linux-gnu"
             && matches!(
                 function.calling_convention,
                 CallingConvention::C | CallingConvention::Cdecl | CallingConvention::SysV64
@@ -599,13 +711,13 @@ impl StrictEvidenceValidator {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReturnTypeCategory {
+pub(super) enum ReturnTypeCategory {
     Void,
     Aggregate,
     Scalar,
 }
 
-fn return_type_category(
+pub(super) fn return_type_category(
     source: &CompleteSourcePackage,
     ty: &CType,
     aliases: &mut BTreeSet<DeclarationId>,
@@ -669,7 +781,7 @@ fn validate_dimension(
     Ok(())
 }
 
-fn expected_layout(
+pub(super) fn expected_layout(
     source: &CompleteSourcePackage,
     ty: &CType,
     layouts: &[LayoutEvidence],

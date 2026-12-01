@@ -14,12 +14,13 @@ use linc::{
         CallableAbiAssessment, CrtFlavor, EvidenceConfidence, LayoutAssessment, LinkAtom,
         LinkerFlavor, NativeAbi, NativeInput, ProbeCompilerArgument, ProbeEnvironmentIdentity,
         ProbeEnvironmentPolicy, ProbeExecutionPolicy, ProbeMethod, ProbePolicy,
-        ProbeResourceLimits, ProbeRunnerArgument, ProbeSubject, ProviderProvenance,
-        ProviderResolution, ResolutionPolicy, RunnerPolicy, SymbolBinding, SymbolDecoration,
-        SymbolDirection, SymbolKind, SymbolVisibility, WeakSymbolPolicy,
+        ProbeResourceLimits, ProbeRunnerArgument, ProbeRunnerEvidence, ProbeSubject,
+        ProbeSubjectStatus, ProviderProvenance, ProviderResolution, ResolutionPolicy, RunnerPolicy,
+        SymbolBinding, SymbolDecoration, SymbolDirection, SymbolKind, SymbolVisibility,
+        WeakSymbolPolicy,
     },
     native::{
-        AbiDimension, AbiShapeEvidence, CertificationToolchain, EnvironmentSetting,
+        AapcsLocation, AbiDimension, AbiShapeEvidence, CertificationToolchain, EnvironmentSetting,
         InspectionLimits, LibraryPreference, NativeAnalysisInput, NativeAnalyzer,
         NativeDeclarationRequest, NativeError, NativeInspector, NativeResolver, ProbeExpectation,
         ProbeProgram, ProbeRejectionKind, ProbeRequest, ProbeRunOutcome, ProbeRunner,
@@ -28,15 +29,605 @@ use linc::{
     },
 };
 use parc::contract::{
-    corpus as parc_corpus, decode_source_package, Architecture, CallingConvention, CompilerFamily,
-    CompilerIdentity, CompleteSourcePackage, ContentFingerprint, DeclarationId, ExtensionFamily,
-    ExtensionProfile, Selection, SourceDeclarationKind, SourceFingerprint, SourcePackage,
-    SourcePackageInput, TargetSpec, TargetSpecParts,
+    corpus as parc_corpus, decode_source_package, Architecture, CDataModelClass, CallingConvention,
+    CharSignedness, CompilerFamily, CompilerIdentity, CompleteSourcePackage, ContentFingerprint,
+    DeclarationId, Endian, Environment, ExtensionFamily, ExtensionProfile, NormalizedCompilerArg,
+    ObjectFormat, OperatingSystem, ScalarLayout, Selection, Signedness, SourceDeclarationKind,
+    SourceFingerprint, SourcePackage, SourcePackageInput, TargetSpec, TargetSpecParts, Vendor,
 };
 use parc::scan::{scan_headers, PathMapping, PathMappingRule, PreprocessorMode, ScanConfig};
 use tempfile::TempDir;
 
 const PARC_OPEN: &str = "pdecl1_524bcccd395cfaad5d0697f01bc545663e82eaad03be1e515beeb81933f5b37d";
+
+fn cortex_m4_target(compiler: &Path) -> TargetSpec {
+    let base = decode_source_package(parc_corpus::COMPLETE_SOURCE_PACKAGE_JSON).unwrap();
+    let mut model = base.target().c_data_model().clone();
+    let word = ScalarLayout {
+        storage_bits: 32,
+        alignment_bits: 32,
+    };
+    model.class = CDataModelClass::ILP32;
+    model.char_signedness = CharSignedness::Unsigned;
+    model.long_layout = word;
+    model.int128_layout = None;
+    model.pointer_layout = word;
+    model.long_double_layout = model.double_layout.clone();
+    model.wchar_layout.scalar = word;
+    model.wchar_layout.signedness = Signedness::Unsigned;
+    model.size_t_layout.scalar = word;
+    model.ptrdiff_t_layout.scalar = word;
+    TargetSpec::try_new(TargetSpecParts {
+        triple: "thumbv7em-unknown-none-eabi".into(),
+        architecture: Architecture::Arm,
+        vendor: Vendor::try_new("unknown").unwrap(),
+        operating_system: OperatingSystem::None,
+        environment: Environment::Eabi,
+        object_format: ObjectFormat::Elf,
+        endian: Endian::Little,
+        pointer_width: 32,
+        c_data_model: model,
+        language_standard: base.target().language_standard(),
+        extension_profile: ExtensionProfile::new(ExtensionFamily::Gnu, []),
+        compiler: observed_compiler_identity(compiler),
+        sysroot: None,
+        abi_flags: [
+            "-mcpu=cortex-m4",
+            "-mthumb",
+            "-mfpu=fpv4-sp-d16",
+            "-mfloat-abi=softfp",
+            "-ffreestanding",
+        ]
+        .into_iter()
+        .map(|flag| NormalizedCompilerArg::try_new(flag).unwrap())
+        .collect(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn cortex_m4_provider_inspection_checks_real_attributes_in_every_archive_member() {
+    let Some(compiler) = std::env::var_os("LINC_TEST_ARM_CC") else {
+        eprintln!("Cortex-M cross-toolchain lane not requested; run make test-native-arm");
+        return;
+    };
+    let compiler = canonical(Path::new(&compiler));
+    let readelf = compiler.with_file_name("arm-none-eabi-readelf");
+    let objcopy = compiler.with_file_name("arm-none-eabi-objcopy");
+    let archiver = required_tool("LINC_TEST_AR");
+    let host_cc = required_tool("LINC_TEST_CC");
+    let target = cortex_m4_target(&compiler);
+    let root = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native-fixtures/arm-provider.c");
+    let compile = |name: &str, flags: &[&str]| {
+        let output = root.path().join(format!("{name}.o"));
+        let define = format!("-DPROVIDER_NAME={name}");
+        let flags = flags
+            .iter()
+            .copied()
+            .chain([define.as_str(), "-ffreestanding"])
+            .collect::<Vec<_>>();
+        compile_object(&compiler, &source, &output, &flags);
+        output
+    };
+    let m4 = |name: &str, abi: &str| {
+        compile(
+            name,
+            &["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", abi],
+        )
+    };
+    let soft = m4("soft_provider", "-mfloat-abi=soft");
+    let softfp = m4("softfp_provider", "-mfloat-abi=softfp");
+    let hard = m4("hard_provider", "-mfloat-abi=hard");
+    let high_fp = compile(
+        "m7_provider",
+        &[
+            "-mcpu=cortex-m7",
+            "-mthumb",
+            "-mfpu=fpv5-d16",
+            "-mfloat-abi=softfp",
+        ],
+    );
+    let application = compile(
+        "application_provider",
+        &["-mcpu=cortex-a9", "-marm", "-mfloat-abi=soft"],
+    );
+    let big_endian = compile(
+        "big_endian_provider",
+        &[
+            "-mcpu=cortex-m4",
+            "-mthumb",
+            "-mbig-endian",
+            "-mfloat-abi=soft",
+        ],
+    );
+    let host = root.path().join("host.o");
+    compile_object(&host_cc, &source, &host, &[]);
+    let no_attrs = root.path().join("no_attrs.o");
+    let mut remove = Command::new(&objcopy);
+    remove
+        .arg("--remove-section=.ARM.attributes")
+        .args([&soft, &no_attrs]);
+    run_command(remove);
+    let corrupt = root.path().join("corrupt.o");
+    let malformed = root.path().join("attributes");
+    fs::write(&malformed, b"A\xff\xff\xff\xff").unwrap();
+    let replacement = format!("--update-section=.ARM.attributes={}", malformed.display());
+    let mut update = Command::new(&objcopy);
+    update.arg(replacement).args([&soft, &corrupt]);
+    run_command(update);
+
+    let attribute_output = |object: &Path| {
+        let out = Command::new(&readelf)
+            .args(["-h", "-A"])
+            .arg(object)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let hard_evidence = attribute_output(&hard);
+    assert!(hard_evidence.contains("0x5000000, Version5 EABI"));
+    assert!(hard_evidence.contains("Tag_ABI_VFP_args: VFP registers"));
+    let softfp_evidence = attribute_output(&softfp);
+    assert!(softfp_evidence.contains("Tag_ABI_HardFP_use: SP only"));
+    assert!(!softfp_evidence.contains("Tag_ABI_VFP_args: VFP registers"));
+    assert!(softfp_evidence.contains("Tag_CPU_arch: v7E-M"));
+
+    let inspector = NativeInspector::default();
+    let inspect = |path: &Path, kind| {
+        inspector.inspect(
+            path,
+            kind,
+            ProviderResolution::Explicit,
+            ProviderProvenance::User,
+            &target,
+        )
+    };
+    for (file, name) in [
+        (&soft, b"soft_provider".as_slice()),
+        (&softfp, b"softfp_provider".as_slice()),
+    ] {
+        let observed = inspect(file, ArtifactKind::Object).unwrap();
+        assert!(observed
+            .artifact()
+            .observed_target()
+            .matches_target(&target));
+        assert_eq!(
+            observed.artifact().observed_target().abi(),
+            NativeAbi::Aapcs
+        );
+        assert_eq!(observed.artifact().observed_target().crt(), CrtFlavor::None);
+        assert!(observed
+            .inspection()
+            .tool()
+            .version()
+            .contains("arm-eabi-v1"));
+        assert!(observed.symbols().iter().any(|sym| sym.raw_name() == name));
+    }
+    for (file, expected) in [
+        (&hard, "non-base floating-point"),
+        (&high_fp, "outside the Cortex-M4F profile"),
+        (&application, "Thumb v7E-M"),
+        (&big_endian, "little-endian EM_ARM"),
+        (&host, "not ELF32"),
+        (&no_attrs, "missing .ARM.attributes"),
+        (&corrupt, "invalid .ARM.attributes"),
+    ] {
+        let error = inspect(file, ArtifactKind::Object).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    let compatible = root.path().join("compatible.a");
+    make_archive(&archiver, &compatible, &[&soft, &softfp]);
+    let evidence = inspect(&compatible, ArtifactKind::StaticLibrary).unwrap();
+    assert!(evidence
+        .symbols()
+        .iter()
+        .any(|sym| sym.raw_name() == b"soft_provider" && sym.archive_member().is_some()));
+    assert!(evidence
+        .symbols()
+        .iter()
+        .any(|sym| sym.raw_name() == b"softfp_provider" && sym.archive_member().is_some()));
+    let header = root.path().join("provider.h");
+    fs::write(
+        &header,
+        r#"
+#if !defined(__thumb__) || !defined(__ARM_ARCH_7EM__) || !defined(__ARM_EABI__)
+#error not Cortex-M4 EABI
+#endif
+#if !defined(__ARM_PCS) || defined(__ARM_PCS_VFP) || defined(__SOFTFP__) || __ARM_FP != 4
+#error not the single-precision softfp profile
+#endif
+#if __STDC_HOSTED__ != 0 || defined(__linux__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error not the little-endian freestanding target
+#endif
+#if __SIZEOF_POINTER__ != 4 || __SIZEOF_LONG__ != 4 || __SIZEOF_LONG_DOUBLE__ != 8
+#error not the measured ILP32 data model
+#endif
+float soft_provider(float left, float right);
+float softfp_provider(float left, float right);
+"#,
+    )
+    .unwrap();
+    let preprocessed = Command::new(&compiler)
+        .args(target.abi_flags().iter().map(NormalizedCompilerArg::as_str))
+        .args(["-std=gnu17", "-E", "-P", "-x", "c"])
+        .arg(&header)
+        .output()
+        .unwrap();
+    assert!(
+        preprocessed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preprocessed.stderr)
+    );
+    assert_eq!(preprocessed.stdout, b"float soft_provider(float left, float right);\nfloat softfp_provider(float left, float right);\n");
+    let mapping =
+        PathMapping::try_new([PathMappingRule::try_new(root.path(), "arm_fixture").unwrap()])
+            .unwrap();
+    let checked = scan_headers(
+        &ScanConfig::new(target.clone(), mapping, PreprocessorMode::Builtin)
+            .unwrap()
+            .entry_header(&header),
+    )
+    .unwrap()
+    .into_complete(&Selection::all_supported())
+    .unwrap();
+    assert_eq!(checked.source().target_fingerprint(), target.fingerprint());
+    let resolve_archive = |path: &Path| {
+        resolve(
+            &checked,
+            &[NativeInput::StaticLibraryPath(canonical(path))],
+            ResolutionPolicy::ExactPathsOnly,
+            LibraryPreference::StaticOnly,
+            root.path(),
+        )
+    };
+    let resolution = resolve_archive(&compatible).unwrap();
+    assert_eq!(
+        resolution.source_fingerprint(),
+        checked.source().fingerprint()
+    );
+    assert_eq!(resolution.target_fingerprint(), target.fingerprint());
+    assert_eq!(resolution.inventories().len(), 1);
+    assert!(matches!(
+        resolution.plan().atoms(),
+        [LinkAtom::StaticLibrary(_)]
+    ));
+    assert_eq!(
+        symbol(&resolution.inventories()[0], "softfp_provider").archive_member(),
+        Some(b"softfp_provider.o".as_slice())
+    );
+    let mixed = root.path().join("mixed.a");
+    make_archive(&archiver, &mixed, &[&soft, &hard]);
+    let error = inspect(&mixed, ArtifactKind::StaticLibrary).unwrap_err();
+    assert!(matches!(error, NativeError::TargetMismatch { .. }));
+    assert!(error.to_string().contains("hard_provider.o"), "{error}");
+    assert!(
+        error.to_string().contains("non-base floating-point"),
+        "{error}"
+    );
+    assert!(matches!(
+        resolve_archive(&mixed),
+        Err(NativeError::TargetMismatch { .. })
+    ));
+    assert!(inspect(&compatible, ArtifactKind::DynamicLibrary)
+        .unwrap_err()
+        .to_string()
+        .contains("static archives"));
+    println!("Cortex-M4 EABI evidence: soft and softfp providers accepted, hard-float tag rejected even with identical ELF flags, every archive member checked");
+}
+
+#[test]
+fn cortex_m4_certifier_binds_measured_layouts_and_exact_base_pcs_locations() {
+    let Some(compiler) = std::env::var_os("LINC_TEST_ARM_CC") else {
+        eprintln!("Cortex-M cross-toolchain lane not requested; run make test-native-arm");
+        return;
+    };
+    let compiler = canonical(Path::new(&compiler));
+    let target = cortex_m4_target(&compiler);
+    let toolchain =
+        CertificationToolchain::observe(compiler.clone(), Vec::new(), limits(5_000, 1024 * 1024))
+            .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native-fixtures");
+    let header = source.join("arm-certified.h");
+    let mapping =
+        PathMapping::try_new([PathMappingRule::try_new(&source, "arm_api").unwrap()]).unwrap();
+    let complete = scan_headers(
+        &ScanConfig::new(target.clone(), mapping, PreprocessorMode::Builtin)
+            .unwrap()
+            .entry_header(&header),
+    )
+    .unwrap()
+    .into_complete(&Selection::all_supported())
+    .unwrap();
+    let object = root.path().join("base.o");
+    let flags = target
+        .abi_flags()
+        .iter()
+        .map(NormalizedCompilerArg::as_str)
+        .collect::<Vec<_>>();
+    compile_object(&compiler, &source.join("arm-certified.c"), &object, &flags);
+    let archive = root.path().join("libarm.a");
+    make_archive(
+        &compiler.with_file_name("arm-none-eabi-ar"),
+        &archive,
+        &[&object],
+    );
+    let inputs = [NativeInput::StaticLibraryPath(canonical(&archive))];
+    let execution = analysis_policy(ResolutionPolicy::ExactPathsOnly, root.path())
+        .probe_execution()
+        .clone();
+    let policy = AnalysisPolicy::strict(
+        ResolutionPolicy::ExactPathsOnly,
+        ProbePolicy::CompileOnly,
+        RunnerPolicy::Unavailable,
+        execution,
+    )
+    .unwrap();
+    let request = AnalysisRequest::try_new(&complete, &inputs, policy.clone()).unwrap();
+    let analyzer = NativeAnalyzer::default();
+    let result = analyzer.certify(&request, &toolchain).unwrap();
+    let package = result.package();
+    let [probe] = package.abi_probes() else {
+        panic!("expected the one owned probe")
+    };
+    assert_eq!(probe.method(), ProbeMethod::CompileTimeAssertion);
+    assert!(matches!(probe.runner(), ProbeRunnerEvidence::NotExecuted));
+    assert!(probe.compile_result().succeeded());
+    assert!(probe.compile_result().output_artifact().is_some());
+    assert_eq!(probe.abi_flags(), target.abi_flags());
+    for flag in ["--sysroot=/", "-nostdinc", "-ffunction-sections"] {
+        assert!(probe
+            .compiler_arguments()
+            .contains(&ProbeCompilerArgument::Literal(flag.into())));
+    }
+
+    let exact_decl = |name: &str| {
+        complete
+            .source()
+            .declarations()
+            .iter()
+            .find(|decl| decl.name.as_ref().is_some_and(|n| n.normalized == name))
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let nested = package
+        .layouts()
+        .iter()
+        .find_map(|layout| match layout {
+            linc::contract::LayoutEvidence::Record(record)
+                if record.declaration() == exact_decl("arm_nested").id =>
+            {
+                Some(record)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((nested.size_bits(), nested.alignment_bits()), (256, 64));
+    assert_eq!(nested.confidence(), EvidenceConfidence::Measured);
+    let mut offsets = nested
+        .fields()
+        .iter()
+        .map(|field| field.offset_bits())
+        .collect::<Vec<_>>();
+    offsets.sort_unstable();
+    assert_eq!(offsets, [0, 64, 128]);
+
+    use AapcsLocation::{Core, CoreAndStack, IndirectResult, Stack};
+    let register = |first, words| Core { first, words };
+    let stack = |offset_bytes, size_bytes| Stack {
+        offset_bytes,
+        size_bytes,
+    };
+    let expected = |name: &str,
+                    params: &[(u64, u32, AapcsLocation)],
+                    (result_bits, result_alignment, result_location),
+                    convention| {
+        let decl = exact_decl(name);
+        let SourceDeclarationKind::Function(function) = &decl.kind else {
+            panic!("callable {name}")
+        };
+        assert_eq!(function.parameters.len(), params.len());
+        let dimensions = function
+            .parameters
+            .iter()
+            .zip(params)
+            .map(|(param, &(size, align, loc))| {
+                AbiDimension::try_new_aapcs(&param.ty, size, align, loc).unwrap()
+            })
+            .collect();
+        let result = AbiDimension::try_new_aapcs(
+            &function.return_type,
+            result_bits,
+            result_alignment,
+            result_location,
+        )
+        .unwrap();
+        let shape = AbiShapeEvidence::try_new(
+            decl.id,
+            complete.source().fingerprint(),
+            target.fingerprint(),
+            function.calling_convention.clone(),
+            false,
+            dimensions,
+            result,
+            convention,
+            probe.id(),
+        )
+        .unwrap();
+        let outcome = probe
+            .subject_outcomes()
+            .iter()
+            .find(|outcome| {
+                outcome.subject()
+                    == ProbeSubject::CallableAbi {
+                        declaration: decl.id,
+                    }
+            })
+            .unwrap();
+        assert_eq!(
+            outcome.status(),
+            &ProbeSubjectStatus::Verified {
+                evidence_fingerprint: shape.fingerprint().unwrap()
+            },
+            "{name}"
+        );
+    };
+    expected(
+        "arm_sret",
+        &[
+            (32, 32, register(1, 1)),
+            (
+                96,
+                32,
+                CoreAndStack {
+                    first: 2,
+                    words: 2,
+                    stack_size_bytes: 4,
+                },
+            ),
+            (64, 64, stack(8, 8)),
+        ],
+        (
+            96,
+            32,
+            IndirectResult {
+                address_register: 0,
+            },
+        ),
+        ReturnConvention::IndirectSret,
+    );
+    expected(
+        "arm_pair",
+        &[
+            (32, 32, register(0, 1)),
+            (64, 64, register(2, 2)),
+            (32, 32, stack(0, 4)),
+        ],
+        (64, 64, register(0, 2)),
+        ReturnConvention::RegisterPair,
+    );
+    expected(
+        "arm_compact",
+        &[(24, 8, register(0, 1))],
+        (24, 8, register(0, 1)),
+        ReturnConvention::Direct,
+    );
+    expected(
+        "arm_float",
+        &[(32, 32, register(0, 1)), (32, 32, register(1, 1))],
+        (32, 32, register(0, 1)),
+        ReturnConvention::Direct,
+    );
+    expected(
+        "arm_invoke",
+        &[
+            (32, 32, register(0, 1)),
+            (32, 32, register(1, 1)),
+            (32, 32, register(2, 1)),
+            (64, 64, stack(0, 8)),
+        ],
+        (32, 32, register(0, 1)),
+        ReturnConvention::Direct,
+    );
+    expected(
+        "arm_layout",
+        &[(32, 32, register(0, 1))],
+        (32, 32, register(0, 1)),
+        ReturnConvention::Direct,
+    );
+
+    let split = exact_decl("arm_sret");
+    let SourceDeclarationKind::Function(function) = &split.kind else {
+        unreachable!()
+    };
+    let params = [
+        (32, 32, register(1, 1)),
+        (
+            96,
+            32,
+            CoreAndStack {
+                first: 2,
+                words: 2,
+                stack_size_bytes: 4,
+            },
+        ),
+        (64, 64, stack(4, 8)),
+    ];
+    let authored = AbiShapeEvidence::try_new(
+        split.id,
+        complete.source().fingerprint(),
+        target.fingerprint(),
+        function.calling_convention.clone(),
+        false,
+        function
+            .parameters
+            .iter()
+            .zip(params)
+            .map(|(param, (bits, align, location))| {
+                AbiDimension::try_new_aapcs(&param.ty, bits, align, location).unwrap()
+            })
+            .collect(),
+        AbiDimension::try_new_aapcs(
+            &function.return_type,
+            96,
+            32,
+            IndirectResult {
+                address_register: 0,
+            },
+        )
+        .unwrap(),
+        ReturnConvention::IndirectSret,
+        probe.id(),
+    )
+    .unwrap();
+    let resolution = analyzer.resolver().resolve(&request).unwrap();
+    let invalid = StrictEvidenceValidator
+        .validate_declaration(
+            &complete,
+            &resolution,
+            package.abi_probes(),
+            package.layouts(),
+            StrictDeclarationRequest {
+                declaration: split.id,
+                decoration: SymbolDecoration::None,
+                layout: LayoutAssessment::NotRequired,
+                callable_abi: CallableAbiAssessment::Confirmed {
+                    calling_convention: function.calling_convention.clone(),
+                    confidence: EvidenceConfidence::Corroborated,
+                    probe: probe.id(),
+                },
+                abi_shape: Some(&authored),
+            },
+        )
+        .unwrap_err();
+    assert!(
+        invalid
+            .to_string()
+            .contains("placement differs from base AAPCS"),
+        "{invalid}"
+    );
+    let hard = root.path().join("hard.o");
+    compile_object(
+        &compiler,
+        &source.join("arm-certified.c"),
+        &hard,
+        &[
+            "-mcpu=cortex-m4",
+            "-mthumb",
+            "-mfpu=fpv4-sp-d16",
+            "-mfloat-abi=hard",
+            "-ffreestanding",
+        ],
+    );
+    let hard_input = [NativeInput::ObjectPath(hard)];
+    let rejected = AnalysisRequest::try_new(&complete, &hard_input, policy).unwrap();
+    assert!(matches!(
+        analyzer.certify(&rejected, &toolchain),
+        Err(NativeError::TargetMismatch { .. })
+    ));
+    println!("Cortex-M4 compiler measurements: nested record, hidden sret, register/stack split and alignment, u64 pair, compact record, float PCS and callback");
+}
 
 struct Fixtures {
     root: TempDir,
@@ -1155,7 +1746,7 @@ fn bounded_probe_runner_captures_identity_environment_and_exact_subject_mapping(
         compiler_sysroot,
     } = outcome
     else {
-        panic!("probe should verify");
+        panic!("probe should verify: {outcome:?}");
     };
     assert!(compiler_sysroot.is_absolute());
     assert!(evidence.verified(ProbeSubject::CallableAbi { declaration }));
@@ -1185,7 +1776,7 @@ fn bounded_probe_runner_rejects_bad_runner_timeout_output_nonzero_parser_gap_and
     let fingerprint = ContentFingerprint::from_content(b"probe-rejection");
 
     let bad_runner = RunnerSpec::new(
-        canonical(Path::new("/usr/bin/false")),
+        find_tool("false", "/usr/bin/false"),
         vec![ProbeRunnerArgument::ProbeExecutable],
     )
     .unwrap();
@@ -1627,9 +2218,19 @@ fn limits(wall_millis: u64, output_bytes: u64) -> ProbeResourceLimits {
     ProbeResourceLimits::try_new(wall_millis, 1024 * 1024 * 1024, output_bytes, 16).unwrap()
 }
 
+fn find_tool(name: &str, fallback: &str) -> PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join(name))
+                .find(|candidate| candidate.is_file())
+        })
+        .unwrap_or_else(|| PathBuf::from(fallback))
+}
+
 fn env_runner() -> RunnerSpec {
     RunnerSpec::new(
-        canonical(Path::new("/usr/bin/env")),
+        find_tool("env", "/usr/bin/env"),
         vec![ProbeRunnerArgument::ProbeExecutable],
     )
     .unwrap()

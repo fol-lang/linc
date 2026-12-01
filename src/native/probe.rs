@@ -259,6 +259,7 @@ pub(super) struct OwnedProbeCompilation {
     pub execution_policy: ProbeExecutionPolicy,
     pub compile_result: ProbeProcessResult,
     pub compiler_resource_dir: Option<PathBuf>,
+    pub compiler_sysroot: Option<PathBuf>,
     pub object: Vec<u8>,
 }
 
@@ -469,7 +470,7 @@ impl ProbeRunner {
                 )?;
                 let runner_fingerprint = ArtifactFingerprint::from_content(&runner_bytes);
                 let runner_args = materialize_runner_arguments(runner.arguments(), &output_path);
-                let mut command = Command::new(&runner_path);
+                let mut command = Command::new(runner.program());
                 command.args(&runner_args);
                 apply_environment(&mut command, &environment);
                 let capture = match run_bounded(
@@ -655,7 +656,12 @@ pub(super) fn compile_owned_probe(
     }
 
     let observation = identify_compiler(&compiler, &environment, execution_policy.limits())?;
-    if !certified_reported_target_matches(observation.compiler.reported_target(), target.triple()) {
+    if !(certified_reported_target_matches(observation.compiler.reported_target(), target.triple())
+        || (super::arm::is_cortex_m4_base(target)
+            && super::arm::gcc_base_profile(target)
+            && observation.compiler.family() == CompilerFamily::Gcc
+            && observation.compiler.reported_target() == "arm-none-eabi"))
+    {
         return Err(NativeError::CompilerIdentityMismatch {
             detail: format!(
                 "compiler reports target {}, request requires {}",
@@ -671,7 +677,9 @@ pub(super) fn compile_owned_probe(
                 .to_owned(),
         });
     }
-    if target.sysroot().is_some() || observation.sysroot != Path::new("/") {
+    if target.sysroot().is_some()
+        || (!super::arm::is_cortex_m4_base(target) && observation.sysroot != Path::new("/"))
+    {
         return Err(NativeError::ToolIdentity {
             path: compiler,
             detail: "the initial certified profile requires an empty compiler sysroot identity"
@@ -745,6 +753,7 @@ pub(super) fn compile_owned_probe(
         execution_policy: execution_policy.clone(),
         compile_result,
         compiler_resource_dir: observation.resource_dir,
+        compiler_sysroot: observation.reported_sysroot,
         object,
     })
 }
@@ -795,6 +804,12 @@ pub(super) fn observe_certification_compiler(
 
 fn certification_compiler_arguments(target: &TargetSpec) -> Vec<ProbeCompilerArgument> {
     let mut arguments = vec![ProbeCompilerArgument::Literal(OsString::from("-std=gnu17"))];
+    if super::arm::is_cortex_m4_base(target) {
+        arguments.extend(
+            ["--sysroot=/", "-nostdinc", "-ffunction-sections"]
+                .map(|arg| ProbeCompilerArgument::Literal(arg.into())),
+        );
+    }
     arguments.extend(
         target
             .abi_flags()
@@ -1440,8 +1455,19 @@ fn configure_process_group(_command: &mut Command) -> io::Result<()> {
 fn terminate_process_group(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
+        let kill_bin = if Path::new("/bin/kill").is_file() {
+            PathBuf::from("/bin/kill")
+        } else {
+            std::env::var_os("PATH")
+                .and_then(|paths| {
+                    std::env::split_paths(&paths)
+                        .map(|dir| dir.join("kill"))
+                        .find(|candidate| candidate.is_file())
+                })
+                .unwrap_or_else(|| PathBuf::from("/bin/kill"))
+        };
         let group = format!("-{}", child.id());
-        let mut killer = Command::new("/bin/kill");
+        let mut killer = Command::new(kill_bin);
         killer
             .args(["-KILL", "--", group.as_str()])
             .env_clear()

@@ -862,6 +862,9 @@ fn return_convention(classification: TypeClassification) -> ReturnConvention {
         ValuePassing::Direct => ReturnConvention::Direct,
         ValuePassing::SplitRegisters => ReturnConvention::RegisterPair,
         ValuePassing::Indirect => ReturnConvention::IndirectSret,
+        ValuePassing::Stack | ValuePassing::RegistersAndStack => {
+            unreachable!("not a SysV64 classification")
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 PROJECT_NAME := $(shell sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 PROJECT_CAP  := $(shell echo $(PROJECT_NAME) | tr '[:lower:]' '[:upper:]')
 CURRENT_VERSION := $(shell grep '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
-PARC_RELEASE_REVISION := 0f52aeeeeec47a082c0d8a515130ee853aa1101d
+PARC_RELEASE_REVISION := 97a2dee3453219f928738a1e7f96aad830909e17
 LATEST_TAG   ?= $(shell git describe --tags --abbrev=0 2>/dev/null)
 TOP_DIR      := $(CURDIR)
 BUILD_DIR    := $(TOP_DIR)/target
@@ -19,7 +19,7 @@ $(info Project: $(PROJECT_NAME))
 $(info Version: $(CURRENT_VERSION))
 $(info ------------------------------------------)
 
-.PHONY: build b compile c fmt fmt-check lint check-features test t test-contract test-native test-package test-system docs-check verify release-check help h clean docs
+.PHONY: build b compile c fmt fmt-check lint check-features test t test-contract test-native test-native-arm test-package test-system docs-check verify release-check help h clean docs
 
 SHELL := /bin/bash
 
@@ -66,12 +66,20 @@ test-native:
 	@command -v cc >/dev/null 2>&1 || { echo "native evidence tests require cc"; exit 1; }
 	@command -v ar >/dev/null 2>&1 || { echo "native evidence tests require ar"; exit 1; }
 	@command -v ld >/dev/null 2>&1 || { echo "native evidence tests require ld"; exit 1; }
-	@test -x /bin/kill || { echo "native evidence tests require /bin/kill"; exit 1; }
+	@(test -x /bin/kill || command -v kill >/dev/null 2>&1) || { echo "native evidence tests require kill"; exit 1; }
 	@tools/require-nonzero-tests.sh native-linux \
 		env LINC_TEST_CC="$$(command -v cc)" LINC_TEST_AR="$$(command -v ar)" \
 		LINC_TEST_LD="$$(command -v ld)" \
 		LINC_TEST_CLANG="$$(command -v clang 2>/dev/null || true)" \
 		cargo test --features native-inspection --test native_evidence -- --nocapture --test-threads=1
+
+test-native-arm:
+	@test -x "$$LINC_TEST_ARM_CC" || { echo "set LINC_TEST_ARM_CC to arm-none-eabi-gcc"; exit 1; }
+	@command -v cc >/dev/null && command -v ar >/dev/null
+	@tools/require-nonzero-tests.sh native-arm \
+		env LINC_TEST_CC="$$(command -v cc)" LINC_TEST_AR="$$(command -v ar)" \
+		cargo test --locked --features native-inspection --test native_evidence \
+			cortex_m4_ -- --nocapture --test-threads=1
 
 test-package:
 	@LINC_PARC_RELEASE_REVISION=$(PARC_RELEASE_REVISION) \
@@ -127,6 +135,7 @@ help:
 	@echo "  test         Run tests"
 	@echo "  test-contract  Run contract tests"
 	@echo "  test-native    Build real ELF fixtures and test native evidence"
+	@echo "  test-native-arm  Check real Cortex-M4 provider objects and archives"
 	@echo "  test-package   Test the package archive and clean consumer"
 	@echo "  test-system    Run required system tests"
 	@echo "  docs-check     Build Rust and mdBook documentation"
