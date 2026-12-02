@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "navy";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e8c3bb2c.js";
+            window.path_to_searchindex_js = "searchindex-a4d43bdc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-95105af9.js"></script>
@@ -232,9 +232,10 @@ use their documented canonical order.</p>
 </code></pre>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="native-evidence"><a class="header" href="#native-evidence">Native evidence</a></h1>
-<p>Enable <code>native-inspection</code> for LINC’s initial certified Linux ELF lane. The
-lane accepts ELF relocatable objects, static archives, and shared libraries.
-It does not infer support for Mach-O, COFF/import libraries, or frameworks.</p>
+<p>Enable <code>native-inspection</code> for LINC’s GNU SysV64 Linux ELF and Cortex-M4
+base AAPCS profiles. Linux accepts ELF relocatable objects, static archives,
+and shared libraries. Cortex-M accepts relocatables and static archives.
+Neither profile infers support for Mach-O, COFF/import libraries, or frameworks.</p>
 <h2 id="authoritative-operation"><a class="header" href="#authoritative-operation">Authoritative operation</a></h2>
 <p>First call bounded <code>CertificationToolchain::observe</code>; its compiler identity is
 the compiler fact used to construct the PARC target. Construct an
@@ -248,8 +249,8 @@ for advanced evidence producers.</p>
 <li>resolves and inspects every provider without ambient loader lookup;</li>
 <li>renders a header-free translation unit from the checked PARC closure;</li>
 <li>re-observes the compiler and decodes compiler-produced layout facts;</li>
-<li>derives and independently revalidates x86-64 SysV callable classification
-bound to compiler-lowered witness functions;</li>
+<li>derives and independently revalidates x86-64 SysV or Cortex-M base AAPCS
+callable classification, bound to compiler-lowered witness functions;</li>
 <li>constructs the durable schema-v2 package; and</li>
 <li>returns only after <code>ValidatedLinkAnalysis::try_new</code> succeeds.</li>
 </ol>
@@ -261,6 +262,21 @@ machine/architecture, pointer width, endianness, requested and observed target,
 parser identity, raw and normalized symbol spellings, direction, kind,
 binding, visibility, decoration, version, size/address/section/member, and
 ordered dynamic dependencies.</p>
+<p>For <code>thumbv7em-unknown-none-eabi</code>, the resolver accepts little-endian ARM
+EABI5 relocatable objects and static archives. Every archive member must
+declare file-scope Thumb v7E-M attributes compatible with Cortex-M4/M4F
+and base AAPCS. VFP instructions in a softfp object are permitted; VFP
+argument registers are not. Missing or malformed public attributes do not
+establish compatibility.</p>
+<p>The Cortex-M certifier invokes GCC in GNU C17, freestanding mode, with
+its bundled include paths disabled. It decodes the compiler’s ELF32
+record measurements and verifies a real Thumb call relocation for each
+owned callable witness. The base PCS fingerprint binds the declared
+callee’s hidden result pointer, core registers and incoming stack locations.
+The strict validator independently recomputes those locations from the
+checked source closure and measured layouts. Variadic and complex callables,
+by-value records with explicitly adjusted alignment, and enums lacking
+matching provider ABI evidence are not certified.</p>
 <p>Resolution preserves native-input order, repetition, groups, and object
 placement. Exact-path mode can bind a transitive <code>DT_NEEDED</code> name only to an
 already explicit provider identity (canonical filename, explicit alias, or
@@ -291,6 +307,11 @@ sandbox.</p>
 negative inspection, resolution, symbol, ABI, stale-evidence, probe-bound, and
 cross-target cases. <code>make verify</code> also runs feature, schema, package-consumer,
 documentation, and frozen-corpus gates.</p>
+<p><code>LINC_TEST_ARM_CC=/path/to/arm-none-eabi-gcc make test-native-arm</code> uses the
+adjacent ARM tools and a native C compiler to compare soft, softfp, hard,
+other ARM, host, and mixed-archive providers. It also checks GCC record
+measurements and exact callable evidence for composite returns, stack
+padding, register pairs, compact records, and callbacks.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="preservation-corpus"><a class="header" href="#preservation-corpus">Preservation corpus</a></h1>
 <p><code>linc::contract::corpus</code> embeds the checked schema-v2 link-analysis artifact
