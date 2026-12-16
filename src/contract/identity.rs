@@ -1,15 +1,25 @@
 use std::{fmt, str::FromStr};
 
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
-use thiserror::Error;
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdentityParseError {
-    #[error("expected identity prefix {expected:?}")]
     Prefix { expected: &'static str },
-    #[error("identity must contain exactly 64 lowercase hexadecimal digits")]
     Shape,
 }
+
+impl fmt::Display for IdentityParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Prefix { expected } => write!(f, "expected identity prefix {expected:?}"),
+            Self::Shape => {
+                f.write_str("identity must contain exactly 64 lowercase hexadecimal digits")
+            }
+        }
+    }
+}
+
+impl std::error::Error for IdentityParseError {}
 
 fn digest(domain: &str, fields: &[&[u8]]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();

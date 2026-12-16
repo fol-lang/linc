@@ -1,274 +1,575 @@
-use std::path::PathBuf;
+use std::{fmt, path::PathBuf};
 
 use parc::contract::{
     ChildId, ContentFingerprint, DeclarationId, SourceFingerprint, TargetFingerprint,
 };
-use thiserror::Error;
 
 use super::{ArtifactFingerprint, ArtifactSymbolId, ProbeEvidenceId, ProviderId, SymbolKind};
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContractError {
-    #[error("{field} must be nonempty and contain no NUL byte")]
-    InvalidText { field: &'static str },
-    #[error("diagnostic code {value:?} must match LINC-[ENPW]dddd")]
-    InvalidDiagnosticCode { value: String },
-    #[error("diagnostic code {code} requires {expected} severity, found {actual}")]
+    InvalidText {
+        field: &'static str,
+    },
+    InvalidDiagnosticCode {
+        value: String,
+    },
     DiagnosticSeverityMismatch {
         code: String,
         expected: &'static str,
         actual: &'static str,
     },
-    #[error("probe rejection code {code} must use the LINC-E or LINC-P class")]
-    InvalidProbeRejectionCode { code: String },
-    #[error("{field} must be an absolute, lexically normalized native path: {path:?}")]
-    InvalidPath { field: &'static str, path: PathBuf },
-    #[error("{field} must be a nonempty native string without NUL or path separators")]
-    InvalidNativeString { field: &'static str },
-    #[error("wire native-string platform {found:?} cannot be decoded on {host:?}")]
+    InvalidProbeRejectionCode {
+        code: String,
+    },
+    InvalidPath {
+        field: &'static str,
+        path: PathBuf,
+    },
+    InvalidNativeString {
+        field: &'static str,
+    },
     NativePathPlatform {
         found: &'static str,
         host: &'static str,
     },
-    #[error("observed pointer width {bits} is not a supported byte-aligned width")]
-    InvalidPointerWidth { bits: u16 },
-    #[error("layout for declaration {declaration} has invalid size/alignment")]
-    InvalidLayout { declaration: DeclarationId },
-    #[error("layout for declaration {declaration} repeats child {child}")]
+    InvalidPointerWidth {
+        bits: u16,
+    },
+    InvalidLayout {
+        declaration: DeclarationId,
+    },
     DuplicateLayoutChild {
         declaration: DeclarationId,
         child: ChildId,
     },
-    #[error(
-        "ambiguous declaration evidence for {declaration} requires at least two distinct providers"
-    )]
-    InvalidAmbiguity { declaration: DeclarationId },
-    #[error("link group ends before a matching group start at atom {index}")]
-    UnexpectedGroupEnd { index: usize },
-    #[error("resolved link plan has {depth} unclosed group(s)")]
-    UnclosedGroups { depth: usize },
-    #[error("link atom kind {atom_kind} does not match artifact kind {artifact_kind}")]
+    InvalidAmbiguity {
+        declaration: DeclarationId,
+    },
+    UnexpectedGroupEnd {
+        index: usize,
+    },
+    UnclosedGroups {
+        depth: usize,
+    },
     ArtifactKindMismatch {
         atom_kind: &'static str,
         artifact_kind: &'static str,
     },
-    #[error(
-        "symbol inventory for provider {provider} has an invalid symbol at index {index}: {reason}"
-    )]
     InvalidSymbol {
         provider: ProviderId,
         index: usize,
         reason: &'static str,
     },
-    #[error("symbol inventory for provider {provider} repeats symbol identity {symbol:?}")]
     DuplicateSymbol {
         provider: ProviderId,
         symbol: String,
     },
-    #[error(
-        "symbol inventory for provider {provider} repeats artifact-local symbol id {symbol:?}"
-    )]
     DuplicateArtifactSymbolId {
         provider: ProviderId,
         symbol: ArtifactSymbolId,
     },
-    #[error("symbol inspection provenance is invalid: {reason}")]
-    InvalidInspectionProvenance { reason: &'static str },
-    #[error("inspection parser identities do not match provider {provider} artifact format")]
-    InspectionParserMismatch { provider: ProviderId },
-    #[error("ABI probe evidence must contain at least one subject")]
+    InvalidInspectionProvenance {
+        reason: &'static str,
+    },
+    InspectionParserMismatch {
+        provider: ProviderId,
+    },
     EmptyProbeSubjects,
-    #[error("ABI probe evidence repeats subject {subject}")]
-    DuplicateProbeSubject { subject: String },
-    #[error("ABI probe has {subjects} subjects but {outcomes} subject outcomes")]
-    ProbeSubjectCountMismatch { subjects: usize, outcomes: usize },
-    #[error("ABI probe result is inconsistent: {reason}")]
-    InvalidProbeResult { reason: &'static str },
-    #[error("probe environment is inconsistent: {reason}")]
-    InvalidProbeEnvironment { reason: &'static str },
-    #[error("stored probe environment fingerprint {stored} differs from derived {derived}")]
+    DuplicateProbeSubject {
+        subject: String,
+    },
+    ProbeSubjectCountMismatch {
+        subjects: usize,
+        outcomes: usize,
+    },
+    InvalidProbeResult {
+        reason: &'static str,
+    },
+    InvalidProbeEnvironment {
+        reason: &'static str,
+    },
     ProbeEnvironmentFingerprintMismatch {
         stored: ContentFingerprint,
         derived: ContentFingerprint,
     },
-    #[error("stored ABI probe id {stored} differs from derived id {derived}")]
     ProbeIdMismatch {
         stored: ProbeEvidenceId,
         derived: ProbeEvidenceId,
     },
-    #[error("ABI probe evidence {probe} occurs more than once")]
-    DuplicateProbeEvidence { probe: ProbeEvidenceId },
-    #[error("ABI probe evidence {probe} is absent from the package")]
-    MissingProbeEvidence { probe: ProbeEvidenceId },
-    #[error("ABI probe evidence {probe} does not cover declaration {declaration} as {subject}")]
+    DuplicateProbeEvidence {
+        probe: ProbeEvidenceId,
+    },
+    MissingProbeEvidence {
+        probe: ProbeEvidenceId,
+    },
     ProbeSubjectMismatch {
         probe: ProbeEvidenceId,
         declaration: DeclarationId,
         subject: &'static str,
     },
-    #[error(
-        "ABI probe evidence {probe} outcome fingerprint does not bind layout declaration {declaration}"
-    )]
     ProbeOutcomeFingerprintMismatch {
         probe: ProbeEvidenceId,
         declaration: DeclarationId,
     },
-    #[error("ABI probe evidence {probe} compiler or ABI flags differ from the PARC target")]
-    ProbeCompilerMismatch { probe: ProbeEvidenceId },
-    #[error("ABI probe evidence {probe} uses an incompatible method for {subject}")]
+    ProbeCompilerMismatch {
+        probe: ProbeEvidenceId,
+    },
     ProbeMethodMismatch {
         probe: ProbeEvidenceId,
         subject: &'static str,
     },
-    #[error("provider {provider} occurs more than once")]
-    DuplicateProvider { provider: ProviderId },
-    #[error("stored provider id {stored} differs from derived provider id {derived}")]
+    DuplicateProvider {
+        provider: ProviderId,
+    },
     ProviderIdMismatch {
         stored: ProviderId,
         derived: ProviderId,
     },
-    #[error("declaration {declaration} has repeated {evidence_kind} evidence")]
     DuplicateDeclarationEvidence {
         declaration: DeclarationId,
         evidence_kind: &'static str,
     },
-    #[error("provider {provider} references absent parent provider {parent}")]
     MissingParentProvider {
         provider: ProviderId,
         parent: ProviderId,
     },
-    #[error("dependency parent {parent} and child {child} do not cross-reference each other")]
     DependencyCrossReference {
         parent: ProviderId,
         child: ProviderId,
     },
-    #[error("provider {provider} cannot depend on itself")]
-    SelfParentProvider { provider: ProviderId },
-    #[error("provider dependency graph contains a cycle through {provider}")]
-    DependencyCycle { provider: ProviderId },
-    #[error("provider {parent} has an unresolved transitive dependency")]
-    UnresolvedDependency { parent: ProviderId },
-    #[error("dependency provider {child} does not follow parent {parent} in the link plan")]
+    SelfParentProvider {
+        provider: ProviderId,
+    },
+    DependencyCycle {
+        provider: ProviderId,
+    },
+    UnresolvedDependency {
+        parent: ProviderId,
+    },
     DependencyPlanOrder {
         parent: ProviderId,
         child: ProviderId,
     },
-    #[error("provider {provider} search resolution references invalid native input {index}")]
-    InvalidResolutionInput { provider: ProviderId, index: u32 },
-    #[error("provider {provider} is absent from symbol inventories")]
-    MissingProvider { provider: ProviderId },
-    #[error("provider {provider} has artifact fingerprint {actual}, expected {expected}")]
+    InvalidResolutionInput {
+        provider: ProviderId,
+        index: u32,
+    },
+    MissingProvider {
+        provider: ProviderId,
+    },
     ArtifactFingerprintMismatch {
         provider: ProviderId,
         expected: ArtifactFingerprint,
         actual: ArtifactFingerprint,
     },
-    #[error("resolved link atom for provider {provider} differs from its inventory artifact")]
-    PlanArtifactMismatch { provider: ProviderId },
-    #[error("provider {provider} is not present in the resolved link plan")]
-    ProviderNotInPlan { provider: ProviderId },
-    #[error("declaration {declaration} has {count} visible providers in the resolved plan")]
+    PlanArtifactMismatch {
+        provider: ProviderId,
+    },
+    ProviderNotInPlan {
+        provider: ProviderId,
+    },
     AmbiguousVisibleProviders {
         declaration: DeclarationId,
         count: usize,
     },
-    #[error(
-        "declaration {declaration} references absent symbol {symbol:?} from provider {provider}"
-    )]
     MissingSymbolIdentity {
         declaration: DeclarationId,
         provider: ProviderId,
         symbol: ArtifactSymbolId,
     },
-    #[error("declaration {declaration} references a symbol that is imported, local, or hidden")]
-    SymbolNotVisible { declaration: DeclarationId },
-    #[error("declaration {declaration} requires symbol kind {expected:?}, found {actual:?}")]
+    SymbolNotVisible {
+        declaration: DeclarationId,
+    },
     SymbolKindMismatch {
         declaration: DeclarationId,
         expected: SymbolKind,
         actual: SymbolKind,
     },
-    #[error("declaration {declaration} symbol evidence differs from its inventory record")]
-    SymbolEvidenceMismatch { declaration: DeclarationId },
-    #[error("declaration {declaration} has invalid symbol decoration evidence: {reason}")]
+    SymbolEvidenceMismatch {
+        declaration: DeclarationId,
+    },
     InvalidSymbolDecoration {
         declaration: DeclarationId,
         reason: &'static str,
     },
-    #[error("provider {provider} does not export symbol {symbol:?}")]
     MissingExportedSymbol {
         provider: ProviderId,
         symbol: String,
     },
-    #[error(
-        "declaration {declaration} expects link symbol {expected:?}, evidence names {actual:?}"
-    )]
     SymbolNameMismatch {
         declaration: DeclarationId,
         expected: String,
         actual: String,
     },
-    #[error("{evidence_kind} evidence target {actual} differs from package target {expected}")]
     EvidenceTargetMismatch {
         evidence_kind: &'static str,
         expected: TargetFingerprint,
         actual: TargetFingerprint,
     },
-    #[error("{evidence_kind} evidence source {actual} differs from package source {expected}")]
     EvidenceSourceFingerprintMismatch {
         evidence_kind: &'static str,
         expected: SourceFingerprint,
         actual: SourceFingerprint,
     },
-    #[error("source fingerprint {actual} differs from required source {expected}")]
     SourceFingerprintMismatch {
         expected: SourceFingerprint,
         actual: SourceFingerprint,
     },
-    #[error("target fingerprint {actual} differs from required target {expected}")]
     TargetFingerprintMismatch {
         expected: TargetFingerprint,
         actual: TargetFingerprint,
     },
-    #[error("observed target for provider {provider} does not match the requested target")]
-    ObservedTargetMismatch { provider: ProviderId },
-    #[error("declaration evidence references {declaration}, which is outside the complete source closure")]
-    DeclarationOutsideClosure { declaration: DeclarationId },
-    #[error("layout evidence references missing or incompatible declaration {declaration}")]
-    InvalidLayoutDeclaration { declaration: DeclarationId },
-    #[error("layout evidence for declaration {declaration} references foreign child {child}")]
+    ObservedTargetMismatch {
+        provider: ProviderId,
+    },
+    DeclarationOutsideClosure {
+        declaration: DeclarationId,
+    },
+    InvalidLayoutDeclaration {
+        declaration: DeclarationId,
+    },
     ForeignLayoutChild {
         declaration: DeclarationId,
         child: ChildId,
     },
-    #[error("enum evidence for declaration {declaration} disagrees on child {child} value")]
     EnumValueMismatch {
         declaration: DeclarationId,
         child: ChildId,
     },
-    #[error("selected declaration {declaration} requires resolved symbol evidence")]
-    RequiredSymbolEvidence { declaration: DeclarationId },
-    #[error("selected declaration {declaration} requires layout evidence")]
-    RequiredLayoutEvidence { declaration: DeclarationId },
-    #[error("selected declaration {declaration} requires a declaration-evidence record")]
-    RequiredDeclarationEvidence { declaration: DeclarationId },
-    #[error("selected declaration {declaration} has only inferred layout evidence")]
-    InferredLayoutEvidence { declaration: DeclarationId },
-    #[error("selected callable declaration {declaration} lacks confirmed ABI evidence")]
-    RequiredCallableAbiEvidence { declaration: DeclarationId },
-    #[error("declaration {declaration} has incoherent evidence dimensions: {reason}")]
+    RequiredSymbolEvidence {
+        declaration: DeclarationId,
+    },
+    RequiredLayoutEvidence {
+        declaration: DeclarationId,
+    },
+    RequiredDeclarationEvidence {
+        declaration: DeclarationId,
+    },
+    InferredLayoutEvidence {
+        declaration: DeclarationId,
+    },
+    RequiredCallableAbiEvidence {
+        declaration: DeclarationId,
+    },
     IncoherentDeclarationEvidence {
         declaration: DeclarationId,
         reason: &'static str,
     },
-    #[error("analysis policy is inconsistent: {reason}")]
-    InvalidPolicy { reason: &'static str },
-    #[error("diagnostic context is inconsistent: {reason}")]
-    InvalidDiagnosticContext { reason: &'static str },
-    #[error("diagnostic collection contains an exact duplicate")]
+    InvalidPolicy {
+        reason: &'static str,
+    },
+    InvalidDiagnosticContext {
+        reason: &'static str,
+    },
     DuplicateDiagnostic,
-    #[error("{collection} is not in canonical contract order")]
-    NonCanonicalOrder { collection: &'static str },
-    #[error("could not canonicalize link-analysis package: {message}")]
-    Canonical { message: String },
+    NonCanonicalOrder {
+        collection: &'static str,
+    },
+    Canonical {
+        message: String,
+    },
 }
+
+impl fmt::Display for ContractError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidText { field } => write!(
+                f,
+                "{field} must be nonempty and contain no NUL byte"
+            ),
+            Self::InvalidDiagnosticCode { value } => write!(
+                f,
+                "diagnostic code {value:?} must match LINC-[ENPW]dddd"
+            ),
+            Self::DiagnosticSeverityMismatch { code, expected, actual } => write!(
+                f,
+                "diagnostic code {code} requires {expected} severity, found {actual}"
+            ),
+            Self::InvalidProbeRejectionCode { code } => write!(
+                f,
+                "probe rejection code {code} must use the LINC-E or LINC-P class"
+            ),
+            Self::InvalidPath { field, path } => write!(
+                f,
+                "{field} must be an absolute, lexically normalized native path: {path:?}"
+            ),
+            Self::InvalidNativeString { field } => write!(
+                f,
+                "{field} must be a nonempty native string without NUL or path separators"
+            ),
+            Self::NativePathPlatform { found, host } => write!(
+                f,
+                "wire native-string platform {found:?} cannot be decoded on {host:?}"
+            ),
+            Self::InvalidPointerWidth { bits } => write!(
+                f,
+                "observed pointer width {bits} is not a supported byte-aligned width"
+            ),
+            Self::InvalidLayout { declaration } => write!(
+                f,
+                "layout for declaration {declaration} has invalid size/alignment"
+            ),
+            Self::DuplicateLayoutChild { declaration, child } => write!(
+                f,
+                "layout for declaration {declaration} repeats child {child}"
+            ),
+            Self::InvalidAmbiguity { declaration } => write!(
+                f,
+                "ambiguous declaration evidence for {declaration} requires at least two distinct providers"
+            ),
+            Self::UnexpectedGroupEnd { index } => write!(
+                f,
+                "link group ends before a matching group start at atom {index}"
+            ),
+            Self::UnclosedGroups { depth } => write!(
+                f,
+                "resolved link plan has {depth} unclosed group(s)"
+            ),
+            Self::ArtifactKindMismatch { atom_kind, artifact_kind } => write!(
+                f,
+                "link atom kind {atom_kind} does not match artifact kind {artifact_kind}"
+            ),
+            Self::InvalidSymbol { provider, index, reason } => write!(
+                f,
+                "symbol inventory for provider {provider} has an invalid symbol at index {index}: {reason}"
+            ),
+            Self::DuplicateSymbol { provider, symbol } => write!(
+                f,
+                "symbol inventory for provider {provider} repeats symbol identity {symbol:?}"
+            ),
+            Self::DuplicateArtifactSymbolId { provider, symbol } => write!(
+                f,
+                "symbol inventory for provider {provider} repeats artifact-local symbol id {symbol:?}"
+            ),
+            Self::InvalidInspectionProvenance { reason } => write!(
+                f,
+                "symbol inspection provenance is invalid: {reason}"
+            ),
+            Self::InspectionParserMismatch { provider } => write!(
+                f,
+                "inspection parser identities do not match provider {provider} artifact format"
+            ),
+            Self::EmptyProbeSubjects => {
+                f.write_str("ABI probe evidence must contain at least one subject")
+            }
+            Self::DuplicateProbeSubject { subject } => write!(
+                f,
+                "ABI probe evidence repeats subject {subject}"
+            ),
+            Self::ProbeSubjectCountMismatch { subjects, outcomes } => write!(
+                f,
+                "ABI probe has {subjects} subjects but {outcomes} subject outcomes"
+            ),
+            Self::InvalidProbeResult { reason } => write!(
+                f,
+                "ABI probe result is inconsistent: {reason}"
+            ),
+            Self::InvalidProbeEnvironment { reason } => write!(
+                f,
+                "probe environment is inconsistent: {reason}"
+            ),
+            Self::ProbeEnvironmentFingerprintMismatch { stored, derived } => write!(
+                f,
+                "stored probe environment fingerprint {stored} differs from derived {derived}"
+            ),
+            Self::ProbeIdMismatch { stored, derived } => write!(
+                f,
+                "stored ABI probe id {stored} differs from derived id {derived}"
+            ),
+            Self::DuplicateProbeEvidence { probe } => write!(
+                f,
+                "ABI probe evidence {probe} occurs more than once"
+            ),
+            Self::MissingProbeEvidence { probe } => write!(
+                f,
+                "ABI probe evidence {probe} is absent from the package"
+            ),
+            Self::ProbeSubjectMismatch { probe, declaration, subject } => write!(
+                f,
+                "ABI probe evidence {probe} does not cover declaration {declaration} as {subject}"
+            ),
+            Self::ProbeOutcomeFingerprintMismatch { probe, declaration } => write!(
+                f,
+                "ABI probe evidence {probe} outcome fingerprint does not bind layout declaration {declaration}"
+            ),
+            Self::ProbeCompilerMismatch { probe } => write!(
+                f,
+                "ABI probe evidence {probe} compiler or ABI flags differ from the PARC target"
+            ),
+            Self::ProbeMethodMismatch { probe, subject } => write!(
+                f,
+                "ABI probe evidence {probe} uses an incompatible method for {subject}"
+            ),
+            Self::DuplicateProvider { provider } => write!(
+                f,
+                "provider {provider} occurs more than once"
+            ),
+            Self::ProviderIdMismatch { stored, derived } => write!(
+                f,
+                "stored provider id {stored} differs from derived provider id {derived}"
+            ),
+            Self::DuplicateDeclarationEvidence { declaration, evidence_kind } => write!(
+                f,
+                "declaration {declaration} has repeated {evidence_kind} evidence"
+            ),
+            Self::MissingParentProvider { provider, parent } => write!(
+                f,
+                "provider {provider} references absent parent provider {parent}"
+            ),
+            Self::DependencyCrossReference { parent, child } => write!(
+                f,
+                "dependency parent {parent} and child {child} do not cross-reference each other"
+            ),
+            Self::SelfParentProvider { provider } => write!(
+                f,
+                "provider {provider} cannot depend on itself"
+            ),
+            Self::DependencyCycle { provider } => write!(
+                f,
+                "provider dependency graph contains a cycle through {provider}"
+            ),
+            Self::UnresolvedDependency { parent } => write!(
+                f,
+                "provider {parent} has an unresolved transitive dependency"
+            ),
+            Self::DependencyPlanOrder { parent, child } => write!(
+                f,
+                "dependency provider {child} does not follow parent {parent} in the link plan"
+            ),
+            Self::InvalidResolutionInput { provider, index } => write!(
+                f,
+                "provider {provider} search resolution references invalid native input {index}"
+            ),
+            Self::MissingProvider { provider } => write!(
+                f,
+                "provider {provider} is absent from symbol inventories"
+            ),
+            Self::ArtifactFingerprintMismatch { provider, expected, actual } => write!(
+                f,
+                "provider {provider} has artifact fingerprint {actual}, expected {expected}"
+            ),
+            Self::PlanArtifactMismatch { provider } => write!(
+                f,
+                "resolved link atom for provider {provider} differs from its inventory artifact"
+            ),
+            Self::ProviderNotInPlan { provider } => write!(
+                f,
+                "provider {provider} is not present in the resolved link plan"
+            ),
+            Self::AmbiguousVisibleProviders { declaration, count } => write!(
+                f,
+                "declaration {declaration} has {count} visible providers in the resolved plan"
+            ),
+            Self::MissingSymbolIdentity { declaration, provider, symbol } => write!(
+                f,
+                "declaration {declaration} references absent symbol {symbol:?} from provider {provider}"
+            ),
+            Self::SymbolNotVisible { declaration } => write!(
+                f,
+                "declaration {declaration} references a symbol that is imported, local, or hidden"
+            ),
+            Self::SymbolKindMismatch { declaration, expected, actual } => write!(
+                f,
+                "declaration {declaration} requires symbol kind {expected:?}, found {actual:?}"
+            ),
+            Self::SymbolEvidenceMismatch { declaration } => write!(
+                f,
+                "declaration {declaration} symbol evidence differs from its inventory record"
+            ),
+            Self::InvalidSymbolDecoration { declaration, reason } => write!(
+                f,
+                "declaration {declaration} has invalid symbol decoration evidence: {reason}"
+            ),
+            Self::MissingExportedSymbol { provider, symbol } => write!(
+                f,
+                "provider {provider} does not export symbol {symbol:?}"
+            ),
+            Self::SymbolNameMismatch { declaration, expected, actual } => write!(
+                f,
+                "declaration {declaration} expects link symbol {expected:?}, evidence names {actual:?}"
+            ),
+            Self::EvidenceTargetMismatch { evidence_kind, expected, actual } => write!(
+                f,
+                "{evidence_kind} evidence target {actual} differs from package target {expected}"
+            ),
+            Self::EvidenceSourceFingerprintMismatch { evidence_kind, expected, actual } => write!(
+                f,
+                "{evidence_kind} evidence source {actual} differs from package source {expected}"
+            ),
+            Self::SourceFingerprintMismatch { expected, actual } => write!(
+                f,
+                "source fingerprint {actual} differs from required source {expected}"
+            ),
+            Self::TargetFingerprintMismatch { expected, actual } => write!(
+                f,
+                "target fingerprint {actual} differs from required target {expected}"
+            ),
+            Self::ObservedTargetMismatch { provider } => write!(
+                f,
+                "observed target for provider {provider} does not match the requested target"
+            ),
+            Self::DeclarationOutsideClosure { declaration } => write!(
+                f,
+                "declaration evidence references {declaration}, which is outside the complete source closure"
+            ),
+            Self::InvalidLayoutDeclaration { declaration } => write!(
+                f,
+                "layout evidence references missing or incompatible declaration {declaration}"
+            ),
+            Self::ForeignLayoutChild { declaration, child } => write!(
+                f,
+                "layout evidence for declaration {declaration} references foreign child {child}"
+            ),
+            Self::EnumValueMismatch { declaration, child } => write!(
+                f,
+                "enum evidence for declaration {declaration} disagrees on child {child} value"
+            ),
+            Self::RequiredSymbolEvidence { declaration } => write!(
+                f,
+                "selected declaration {declaration} requires resolved symbol evidence"
+            ),
+            Self::RequiredLayoutEvidence { declaration } => write!(
+                f,
+                "selected declaration {declaration} requires layout evidence"
+            ),
+            Self::RequiredDeclarationEvidence { declaration } => write!(
+                f,
+                "selected declaration {declaration} requires a declaration-evidence record"
+            ),
+            Self::InferredLayoutEvidence { declaration } => write!(
+                f,
+                "selected declaration {declaration} has only inferred layout evidence"
+            ),
+            Self::RequiredCallableAbiEvidence { declaration } => write!(
+                f,
+                "selected callable declaration {declaration} lacks confirmed ABI evidence"
+            ),
+            Self::IncoherentDeclarationEvidence { declaration, reason } => write!(
+                f,
+                "declaration {declaration} has incoherent evidence dimensions: {reason}"
+            ),
+            Self::InvalidPolicy { reason } => write!(
+                f,
+                "analysis policy is inconsistent: {reason}"
+            ),
+            Self::InvalidDiagnosticContext { reason } => write!(
+                f,
+                "diagnostic context is inconsistent: {reason}"
+            ),
+            Self::DuplicateDiagnostic => {
+                f.write_str("diagnostic collection contains an exact duplicate")
+            }
+            Self::NonCanonicalOrder { collection } => write!(
+                f,
+                "{collection} is not in canonical contract order"
+            ),
+            Self::Canonical { message } => write!(
+                f,
+                "could not canonicalize link-analysis package: {message}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ContractError {}

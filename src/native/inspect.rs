@@ -6,10 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use object::{
-    read::archive::ArchiveFile, Endianness as ObjectEndian, FileKind, Object, ObjectKind,
-    ObjectSection, ObjectSymbol, SymbolFlags,
-};
 use parc::contract::{
     Architecture, ContentFingerprint, Endian, Environment, ObjectFormat, OperatingSystem,
     TargetSpec,
@@ -24,6 +20,9 @@ use crate::contract::{
     SymbolKind, SymbolRecord, SymbolRecordInput, SymbolVisibility,
 };
 
+use super::binfmt::{
+    self, elf, ArchiveFile, ElfFile, Endianness as ObjectEndian, FileKind, ObjectKind,
+};
 use super::error::{io_error, NativeError, NativeResult};
 
 pub const OBJECT_PARSER_VERSION: &str = "object-0.37.3+linc-elf-v1";
@@ -261,7 +260,7 @@ impl NativeInspector {
             });
         }
 
-        let file_kind = FileKind::parse(&*bytes).map_err(|error| NativeError::CorruptArtifact {
+        let file_kind = FileKind::parse(&bytes).map_err(|error| NativeError::CorruptArtifact {
             path: canonical_path.clone(),
             detail: error.to_string(),
         })?;
@@ -453,18 +452,18 @@ impl NativeInspector {
                 detail: format!("archive member is not ELF: {kind:?}"),
             });
         }
-        let file = object::File::parse(bytes).map_err(|error| NativeError::CorruptArtifact {
+        let parsed = binfmt::File::parse(bytes).map_err(|error| NativeError::CorruptArtifact {
             path: path.to_path_buf(),
             detail: error.to_string(),
         })?;
-        if file.format() != object::BinaryFormat::Elf {
+        let Some(file) = parsed.elf() else {
             return Err(NativeError::UnsupportedArtifact {
                 path: path.to_path_buf(),
                 detail: "only ELF object members are certified".to_owned(),
             });
-        }
+        };
         if cortex_m {
-            super::arm::validate_provider(path, &file, archive_member.as_deref())?;
+            super::arm::validate_provider(path, &parsed, archive_member.as_deref())?;
         }
         let facts = TargetFacts {
             architecture: map_architecture(file.architecture()).ok_or_else(|| {
@@ -479,7 +478,7 @@ impl NativeInspector {
             },
             pointer_width: if file.is_64() { 64 } else { 32 },
         };
-        let versions = parse_symbol_versions(path, &file, self.limits)?;
+        let versions = parse_symbol_versions(path, file, self.limits)?;
         let mut symbols = Vec::new();
         let mut dynamic_physical = BTreeSet::new();
         let dynamic_table =
@@ -493,7 +492,7 @@ impl NativeInspector {
             let symbol_index = symbol.index().0;
             if let Some(record) = symbol_record(
                 path,
-                &file,
+                file,
                 symbol,
                 dynamic_table,
                 archive_member.as_deref(),
@@ -510,7 +509,7 @@ impl NativeInspector {
         for symbol in file.symbols() {
             if let Some(record) = symbol_record(
                 path,
-                &file,
+                file,
                 symbol,
                 table_base,
                 archive_member.as_deref(),
@@ -525,7 +524,7 @@ impl NativeInspector {
                 return Err(symbol_limit_error(path, self.limits.max_symbols));
             }
         }
-        let dynamic = parse_dynamic_metadata(path, &file, self.limits)?;
+        let dynamic = parse_dynamic_metadata(path, file, self.limits)?;
         Ok(ParsedArtifact {
             facts,
             object_kind: file.kind(),
@@ -593,18 +592,15 @@ fn inspection_provenance(kind: FileKind, cortex_m: bool) -> NativeResult<Inspect
     Ok(InspectionProvenance::try_new(tool, parsers)?)
 }
 
-fn symbol_record<'data, S>(
+fn symbol_record(
     path: &Path,
-    file: &object::File<'data>,
-    symbol: S,
+    file: &ElfFile<'_>,
+    symbol: elf::Symbol<'_, '_>,
     table_index: u32,
     archive_member: Option<&[u8]>,
     version: Option<&VersionInfo>,
     limits: InspectionLimits,
-) -> NativeResult<Option<SymbolRecord>>
-where
-    S: ObjectSymbol<'data>,
-{
+) -> NativeResult<Option<SymbolRecord>> {
     let raw_name = symbol
         .name_bytes()
         .map_err(|error| NativeError::InvalidSymbol {
@@ -626,16 +622,14 @@ where
             detail: "ELF symbol name is not UTF-8; raw bytes were not discarded".to_owned(),
         })?
         .to_owned();
-    let (binding, visibility) = symbol_binding_visibility(symbol.flags(), symbol.is_weak());
+    let (binding, visibility) = symbol_binding_visibility(symbol.st_info(), symbol.st_other());
     let kind = match symbol.kind() {
-        object::SymbolKind::Text => SymbolKind::Function,
-        object::SymbolKind::Data => SymbolKind::Data,
-        object::SymbolKind::Tls => SymbolKind::ThreadLocal,
-        object::SymbolKind::Unknown
-        | object::SymbolKind::Label
-        | object::SymbolKind::Section
-        | object::SymbolKind::File => SymbolKind::Unknown,
-        _ => SymbolKind::Unknown,
+        binfmt::SymbolKind::Text => SymbolKind::Function,
+        binfmt::SymbolKind::Data => SymbolKind::Data,
+        binfmt::SymbolKind::Tls => SymbolKind::ThreadLocal,
+        binfmt::SymbolKind::Unknown | binfmt::SymbolKind::Section | binfmt::SymbolKind::File => {
+            SymbolKind::Unknown
+        }
     };
     let direction = if symbol.is_undefined() {
         SymbolDirection::Imported
@@ -674,28 +668,19 @@ where
     })?))
 }
 
-fn symbol_binding_visibility(
-    flags: SymbolFlags<object::SectionIndex, object::SymbolIndex>,
-    weak: bool,
-) -> (SymbolBinding, SymbolVisibility) {
-    if let SymbolFlags::Elf { st_info, st_other } = flags {
-        let binding = match st_info >> 4 {
-            object::elf::STB_LOCAL => SymbolBinding::Local,
-            object::elf::STB_WEAK => SymbolBinding::Weak,
-            _ => SymbolBinding::Global,
-        };
-        let visibility = match st_other & 0x3 {
-            object::elf::STV_INTERNAL => SymbolVisibility::Internal,
-            object::elf::STV_HIDDEN => SymbolVisibility::Hidden,
-            object::elf::STV_PROTECTED => SymbolVisibility::Protected,
-            _ => SymbolVisibility::Default,
-        };
-        (binding, visibility)
-    } else if weak {
-        (SymbolBinding::Weak, SymbolVisibility::Default)
-    } else {
-        (SymbolBinding::Global, SymbolVisibility::Default)
-    }
+fn symbol_binding_visibility(st_info: u8, st_other: u8) -> (SymbolBinding, SymbolVisibility) {
+    let binding = match st_info >> 4 {
+        elf::STB_LOCAL => SymbolBinding::Local,
+        elf::STB_WEAK => SymbolBinding::Weak,
+        _ => SymbolBinding::Global,
+    };
+    let visibility = match st_other & 0x3 {
+        elf::STV_INTERNAL => SymbolVisibility::Internal,
+        elf::STV_HIDDEN => SymbolVisibility::Hidden,
+        elf::STV_PROTECTED => SymbolVisibility::Protected,
+        _ => SymbolVisibility::Default,
+    };
+    (binding, visibility)
 }
 
 type PhysicalSymbolKey = (
@@ -730,7 +715,7 @@ struct DynamicMetadata {
 
 fn parse_dynamic_metadata(
     path: &Path,
-    file: &object::File<'_>,
+    file: &ElfFile<'_>,
     limits: InspectionLimits,
 ) -> NativeResult<DynamicMetadata> {
     let Some(dynamic) = file.section_by_name(".dynamic") else {
@@ -775,10 +760,10 @@ fn parse_dynamic_metadata(
                 u64::from(read_u32(entry, 4, file.endianness())?),
             )
         };
-        if tag == u64::from(object::elf::DT_NULL) {
+        if tag == u64::from(elf::DT_NULL) {
             break;
         }
-        if tag != u64::from(object::elf::DT_NEEDED) && tag != u64::from(object::elf::DT_SONAME) {
+        if tag != u64::from(elf::DT_NEEDED) && tag != u64::from(elf::DT_SONAME) {
             continue;
         }
         let offset = usize::try_from(value).map_err(|_| NativeError::CorruptArtifact {
@@ -795,7 +780,7 @@ fn parse_dynamic_metadata(
             path: path.to_path_buf(),
             detail: "DT_NEEDED name is not UTF-8".to_owned(),
         })?;
-        if tag == u64::from(object::elf::DT_NEEDED) {
+        if tag == u64::from(elf::DT_NEEDED) {
             dependencies.push(NeededLibrary {
                 name: OsString::from(name),
                 provenance: DependencyProvenance::DynamicTable,
@@ -824,7 +809,7 @@ fn parse_dynamic_metadata(
 
 fn parse_symbol_versions(
     path: &Path,
-    file: &object::File<'_>,
+    file: &ElfFile<'_>,
     limits: InspectionLimits,
 ) -> NativeResult<BTreeMap<usize, VersionInfo>> {
     let Some(versym) = file.section_by_name(".gnu.version") else {
@@ -849,7 +834,7 @@ fn parse_symbol_versions(
         });
     }
     // ELF `.gnu.version` includes the reserved null symbol at index zero;
-    // `object::File::dynamic_symbols()` intentionally starts at index one.
+    // `ElfFile::dynamic_symbols()` starts at index one.
     if versym.len() / 2 != file.dynamic_symbols().count().saturating_add(1) {
         return Err(NativeError::CorruptArtifact {
             path: path.to_path_buf(),
@@ -1105,22 +1090,20 @@ fn native_abi(
     Ok(abi)
 }
 
-fn map_architecture(architecture: object::Architecture) -> Option<Architecture> {
+fn map_architecture(architecture: binfmt::Architecture) -> Option<Architecture> {
     match architecture {
-        object::Architecture::I386 => Some(Architecture::X86),
-        object::Architecture::X86_64 => Some(Architecture::X86_64),
-        object::Architecture::Arm => Some(Architecture::Arm),
-        object::Architecture::Aarch64 => Some(Architecture::Aarch64),
-        object::Architecture::Riscv32 => Some(Architecture::RiscV32),
-        object::Architecture::Riscv64 => Some(Architecture::RiscV64),
-        object::Architecture::PowerPc => Some(Architecture::PowerPc),
-        object::Architecture::PowerPc64 => Some(Architecture::PowerPc64),
-        object::Architecture::S390x => Some(Architecture::S390x),
-        object::Architecture::Mips => Some(Architecture::Mips),
-        object::Architecture::Mips64 => Some(Architecture::Mips64),
-        object::Architecture::Sparc64 => Some(Architecture::Sparc64),
-        object::Architecture::Wasm32 => Some(Architecture::Wasm32),
-        object::Architecture::Wasm64 => Some(Architecture::Wasm64),
+        binfmt::Architecture::I386 => Some(Architecture::X86),
+        binfmt::Architecture::X86_64 => Some(Architecture::X86_64),
+        binfmt::Architecture::Arm => Some(Architecture::Arm),
+        binfmt::Architecture::Aarch64 => Some(Architecture::Aarch64),
+        binfmt::Architecture::Riscv32 => Some(Architecture::RiscV32),
+        binfmt::Architecture::Riscv64 => Some(Architecture::RiscV64),
+        binfmt::Architecture::PowerPc => Some(Architecture::PowerPc),
+        binfmt::Architecture::PowerPc64 => Some(Architecture::PowerPc64),
+        binfmt::Architecture::S390x => Some(Architecture::S390x),
+        binfmt::Architecture::Mips => Some(Architecture::Mips),
+        binfmt::Architecture::Mips64 => Some(Architecture::Mips64),
+        binfmt::Architecture::Sparc64 => Some(Architecture::Sparc64),
         _ => None,
     }
 }

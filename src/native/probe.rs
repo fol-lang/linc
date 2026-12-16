@@ -28,6 +28,7 @@ use crate::contract::{
 };
 
 use super::error::{io_error, NativeError, NativeResult};
+use super::tempdir::TempDir;
 
 const MARKER_PREFIX: &str = "LINC_PROBE_V1|";
 const MAX_PROBE_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -368,9 +369,7 @@ impl ProbeRunner {
             });
         }
         let source_fingerprint = ContentFingerprint::from_content(source.as_bytes());
-        let temporary = tempfile::Builder::new()
-            .prefix("linc-probe-")
-            .tempdir_in(execution_policy.temporary_parent())
+        let temporary = TempDir::with_prefix_in("linc-probe-", execution_policy.temporary_parent())
             .map_err(|error| {
                 io_error(
                     "create secure probe directory",
@@ -689,10 +688,8 @@ pub(super) fn compile_owned_probe(
 
     let compiler_arguments = certification_compiler_arguments(target);
     let source_fingerprint = ContentFingerprint::from_content(source.as_bytes());
-    let temporary = tempfile::Builder::new()
-        .prefix("linc-certify-")
-        .tempdir_in(&temporary_parent)
-        .map_err(|error| {
+    let temporary =
+        TempDir::with_prefix_in("linc-certify-", &temporary_parent).map_err(|error| {
             io_error(
                 "create certification probe directory",
                 &temporary_parent,

@@ -1,13 +1,9 @@
-use object::{
-    elf,
-    read::elf::{FileHeader, SectionHeader},
-    Object, ObjectKind,
-};
 use parc::contract::{
     Architecture, Endian, Environment, ObjectFormat, OperatingSystem, TargetSpec,
 };
 use std::path::Path;
 
+use super::binfmt::{self, elf, ElfFile, ObjectKind};
 use super::{NativeError, NativeResult};
 
 pub(super) const TRIPLE: &str = "thumbv7em-unknown-none-eabi";
@@ -56,11 +52,11 @@ pub(super) fn gcc_base_profile(target: &TargetSpec) -> bool {
     ])
 }
 
-pub(super) fn validate_provider(
+pub(super) fn validate_provider<'file, 'data>(
     path: &Path,
-    file: &object::File<'_>,
+    file: &'file binfmt::File<'data>,
     member: Option<&[u8]>,
-) -> NativeResult<()> {
+) -> NativeResult<&'file ElfFile<'data>> {
     let subject = |reason: &str| match member {
         Some(name) => format!(
             "ARM archive member {:?}: {reason}",
@@ -72,7 +68,7 @@ pub(super) fn validate_provider(
         path: path.to_owned(),
         detail: subject(reason),
     };
-    let corrupt = |error: object::Error| NativeError::CorruptArtifact {
+    let corrupt = |error: binfmt::Error| NativeError::CorruptArtifact {
         path: path.to_owned(),
         detail: subject(&format!("invalid .ARM.attributes: {error}")),
     };
@@ -81,10 +77,10 @@ pub(super) fn validate_provider(
         requested: format!("{TRIPLE} (Cortex-M4, base AAPCS)"),
         observed: subject(observed),
     };
-    let object::File::Elf32(file) = file else {
+    let binfmt::File::Elf32(file) = file else {
         return Err(mismatch("provider is not ELF32"));
     };
-    if file.architecture() != object::Architecture::Arm || !file.is_little_endian() {
+    if file.architecture() != binfmt::Architecture::Arm || !file.is_little_endian() {
         return Err(mismatch("provider is not little-endian EM_ARM"));
     }
     if file.kind() != ObjectKind::Relocatable {
@@ -92,8 +88,7 @@ pub(super) fn validate_provider(
             "Cortex-M providers must be relocatable ELF objects",
         ));
     }
-    let endian = file.endian();
-    let flags = file.elf_header().e_flags(endian);
+    let flags = file.e_flags();
     if flags & elf::EF_ARM_ABI_FLOAT_HARD != 0 {
         return Err(mismatch(
             "ELF header declares the hard-float procedure call standard",
@@ -103,16 +98,15 @@ pub(super) fn validate_provider(
         return Err(mismatch("ELF flags are not compatible with EABI version 5"));
     }
     let mut sections = file
-        .elf_section_table()
-        .iter()
-        .filter(|section| section.sh_type(endian) == elf::SHT_ARM_ATTRIBUTES);
+        .section_headers()
+        .filter(|section| section.sh_type() == elf::SHT_ARM_ATTRIBUTES);
     let section = sections
         .next()
         .ok_or_else(|| unsupported("missing .ARM.attributes"))?;
     if sections.next().is_some() {
         return Err(unsupported("multiple ARM attributes sections"));
     }
-    let attributes = section.attributes(endian, file.data()).map_err(corrupt)?;
+    let attributes = file.attributes(&section).map_err(corrupt)?;
     let mut aeabi = None;
     for vendor in attributes.subsections().map_err(corrupt)? {
         let vendor = vendor.map_err(corrupt)?;
@@ -127,7 +121,7 @@ pub(super) fn validate_provider(
     let mut file_scope = None;
     for scope in aeabi.subsubsections() {
         let scope = scope.map_err(corrupt)?;
-        if scope.tag() != elf::Tag_File || file_scope.replace(scope).is_some() {
+        if scope.tag() != elf::TAG_FILE || file_scope.replace(scope).is_some() {
             return Err(unsupported(
                 "expected one file-scope aeabi attribute group without overrides",
             ));
@@ -199,5 +193,5 @@ pub(super) fn validate_provider(
             "attributes require hardware or a register convention outside the Cortex-M4F profile",
         ));
     }
-    Ok(())
+    Ok(file)
 }

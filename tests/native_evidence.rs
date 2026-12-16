@@ -2,10 +2,12 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     str::FromStr,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use linc::{
@@ -36,8 +38,6 @@ use parc::contract::{
     SourceFingerprint, SourcePackage, SourcePackageInput, TargetSpec, TargetSpecParts, Vendor,
 };
 use parc::scan::{scan_headers, PathMapping, PathMappingRule, PreprocessorMode, ScanConfig};
-use tempfile::TempDir;
-
 const PARC_OPEN: &str = "pdecl1_524bcccd395cfaad5d0697f01bc545663e82eaad03be1e515beeb81933f5b37d";
 
 fn cortex_m4_target(compiler: &Path) -> TargetSpec {
@@ -97,7 +97,7 @@ fn cortex_m4_provider_inspection_checks_real_attributes_in_every_archive_member(
     let archiver = required_tool("LINC_TEST_AR");
     let host_cc = required_tool("LINC_TEST_CC");
     let target = cortex_m4_target(&compiler);
-    let root = tempfile::tempdir().unwrap();
+    let root = TempDir::new(".tmp");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native-fixtures/arm-provider.c");
     let compile = |name: &str, flags: &[&str]| {
         let output = root.path().join(format!("{name}.o"));
@@ -328,7 +328,7 @@ fn cortex_m4_certifier_binds_measured_layouts_and_exact_base_pcs_locations() {
     let toolchain =
         CertificationToolchain::observe(compiler.clone(), Vec::new(), limits(5_000, 1024 * 1024))
             .unwrap();
-    let root = tempfile::tempdir().unwrap();
+    let root = TempDir::new(".tmp");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/native-fixtures");
     let header = source.join("arm-certified.h");
     let mapping =
@@ -629,6 +629,51 @@ fn cortex_m4_certifier_binds_measured_layouts_and_exact_base_pcs_locations() {
     println!("Cortex-M4 compiler measurements: nested record, hidden sret, register/stack split and alignment, u64 pair, compact record, float PCS and callback");
 }
 
+/// Scratch directory under the system temporary directory, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        const ALPHANUMERIC: &[u8] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        let parent = std::env::temp_dir();
+        for _ in 0..1 << 16 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+            let mut state = nanos
+                ^ u64::from(std::process::id()).rotate_left(32)
+                ^ COUNTER.fetch_add(1, Ordering::Relaxed);
+            let mut name = prefix.to_owned();
+            for _ in 0..6 {
+                state = state
+                    .wrapping_add(0x9e37_79b9_7f4a_7c15)
+                    .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                state ^= state >> 31;
+                name.push(char::from(ALPHANUMERIC[(state % 62) as usize]));
+            }
+            let path = parent.join(name);
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", path.display()),
+            }
+        }
+        panic!("too many temporary directories exist");
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Fixtures {
     root: TempDir,
     compiler: PathBuf,
@@ -650,10 +695,7 @@ struct Fixtures {
 
 impl Fixtures {
     fn build() -> Self {
-        let root = tempfile::Builder::new()
-            .prefix("linc-native-fixtures-")
-            .tempdir()
-            .expect("create fixture directory");
+        let root = TempDir::new("linc-native-fixtures-");
         let compiler = required_tool("LINC_TEST_CC");
         let archive_tool = required_tool("LINC_TEST_AR");
         let linker = required_tool("LINC_TEST_LD");
@@ -926,10 +968,7 @@ fn real_elf_inventory_and_resolution_preserve_all_required_evidence() {
 fn resolver_rejects_ambiguity_wrong_target_wrong_format_and_unbalanced_groups() {
     let fixtures = Fixtures::build();
     let complete = complete_source();
-    let second_root = tempfile::Builder::new()
-        .prefix("linc-ambiguous-")
-        .tempdir()
-        .unwrap();
+    let second_root = TempDir::new("linc-ambiguous-");
     fs::copy(
         &fixtures.first_archive,
         second_root.path().join("libfirst.a"),
@@ -1066,10 +1105,7 @@ fn parser_boundaries_and_relocated_artifact_identity_are_deterministic() {
             "truncation at byte {length} must fail closed"
         );
     }
-    let relocated_root = tempfile::Builder::new()
-        .prefix("linc-relocated-")
-        .tempdir()
-        .unwrap();
+    let relocated_root = TempDir::new("linc-relocated-");
     let relocated = relocated_root.path().join("explicit-object.o");
     fs::copy(&fixtures.object, &relocated).unwrap();
     let first = inspector

@@ -10,7 +10,6 @@ use std::{
     str::FromStr,
 };
 
-use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget};
 use parc::contract::{
     Architecture, ArrayBound, BitWidth, CDataModelClass, CFloatingType, CIntegerType, CType,
     CTypeKind, CallingConvention, CharTypeSignedness, ChildId, ClosureRequirement, CompilerFamily,
@@ -31,6 +30,7 @@ use crate::contract::{
 
 use super::{
     arm,
+    binfmt::{self, elf, ElfFile},
     probe::{compile_owned_probe, observe_certification_compiler, OwnedProbeCompilation},
     sysv::{classify_sysv64_callable, sysv64_parameter_layout, sysv64_return_layout},
     AbiDimension, AbiShapeEvidence, EnvironmentSetting, NativeAnalysisInput,
@@ -1498,22 +1498,31 @@ fn decode_measurements(
     plan: &CertificationPlan<'_>,
     object_bytes: &[u8],
 ) -> NativeResult<RawMeasurements> {
-    let file = object::File::parse(object_bytes).map_err(|error| NativeError::ProbeParserGap {
-        detail: format!("measurement output is not a parseable object: {error}"),
-    })?;
-    if arm::is_cortex_m4_base(plan.source.source().target()) {
-        arm::validate_provider(Path::new("<owned measurement object>"), &file, None)?;
-        verify_arm_witnesses(plan, &file)?;
-    } else if file.format() != object::BinaryFormat::Elf
-        || file.architecture() != object::Architecture::X86_64
-        || !file.is_little_endian()
-        || !file.is_64()
-    {
-        return Err(NativeError::ProbeParserGap {
-            detail: "measurement object is not little-endian x86-64 ELF".to_owned(),
-        });
-    }
-    let blob = extract_unique_symbol(&file, BLOB_SYMBOL)?;
+    let parsed =
+        binfmt::File::parse(object_bytes).map_err(|error| NativeError::ProbeParserGap {
+            detail: format!("measurement output is not a parseable object: {error}"),
+        })?;
+    let file = if arm::is_cortex_m4_base(plan.source.source().target()) {
+        let file = arm::validate_provider(Path::new("<owned measurement object>"), &parsed, None)?;
+        verify_arm_witnesses(plan, file)?;
+        file
+    } else {
+        match parsed.elf() {
+            Some(file)
+                if file.architecture() == binfmt::Architecture::X86_64
+                    && file.is_little_endian()
+                    && file.is_64() =>
+            {
+                file
+            }
+            _ => {
+                return Err(NativeError::ProbeParserGap {
+                    detail: "measurement object is not little-endian x86-64 ELF".to_owned(),
+                })
+            }
+        }
+    };
+    let blob = extract_unique_symbol(file, BLOB_SYMBOL)?;
     let mut reader = BlobReader::new(blob);
     reader.expect_bytes(BLOB_MAGIC, "blob magic")?;
     if reader.u64("blob version")? != BLOB_VERSION {
@@ -1568,7 +1577,7 @@ fn decode_measurements(
                 let symbol = field.bitfield_symbol.as_deref().ok_or_else(|| {
                     parser_gap("ordinary field carried a bitfield offset sentinel")
                 })?;
-                bitfield_offset(extract_unique_symbol(&file, symbol)?, size, size_bits)?
+                bitfield_offset(extract_unique_symbol(file, symbol)?, size, size_bits)?
             } else {
                 if field.bitfield_symbol.is_some() {
                     return Err(parser_gap("bitfield did not carry its offset sentinel"));
@@ -1624,7 +1633,7 @@ fn decode_measurements(
     Ok(measurements)
 }
 
-fn verify_arm_witnesses(plan: &CertificationPlan<'_>, file: &object::File<'_>) -> NativeResult<()> {
+fn verify_arm_witnesses(plan: &CertificationPlan<'_>, file: &ElfFile<'_>) -> NativeResult<()> {
     let mut endpoints = BTreeMap::new();
     for symbol in file.symbols() {
         let Ok(name) = symbol.name() else { continue };
@@ -1648,7 +1657,7 @@ fn verify_arm_witnesses(plan: &CertificationPlan<'_>, file: &object::File<'_>) -
         let target = endpoints
             .get(target_name.as_str())
             .ok_or_else(|| parser_gap("missing ARM callable target"))?;
-        if witness.kind() != object::SymbolKind::Text
+        if witness.kind() != binfmt::SymbolKind::Text
             || witness.address() & 1 == 0
             || witness.size() == 0
             || !target.is_undefined()
@@ -1679,12 +1688,10 @@ fn verify_arm_witnesses(plan: &CertificationPlan<'_>, file: &object::File<'_>) -
             .relocations()
             .filter(|(offset, relocation)| {
                 (start..end).contains(offset)
-                    && relocation.target() == RelocationTarget::Symbol(target.index())
+                    && relocation.target() == elf::RelocationTarget::Symbol(target.index())
                     && matches!(
-                        relocation.flags(),
-                        RelocationFlags::Elf {
-                            r_type: object::elf::R_ARM_THM_PC22 | object::elf::R_ARM_THM_JUMP24
-                        }
+                        relocation.r_type(),
+                        elf::R_ARM_THM_PC22 | elf::R_ARM_THM_JUMP24
                     )
             })
             .count();
@@ -1698,7 +1705,7 @@ fn verify_arm_witnesses(plan: &CertificationPlan<'_>, file: &object::File<'_>) -
 }
 
 fn extract_unique_symbol<'data>(
-    file: &object::File<'data>,
+    file: &ElfFile<'data>,
     expected_name: &str,
 ) -> NativeResult<&'data [u8]> {
     let mut matching = file.symbols().filter(|symbol| {

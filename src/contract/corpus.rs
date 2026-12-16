@@ -1,9 +1,8 @@
 //! Embedded, package-safe access to the H1 preservation link-analysis corpus.
 
-use std::str::FromStr as _;
+use std::{fmt, str::FromStr as _};
 
 use parc::contract::{CompleteSourcePackage, DeclarationId, Selection};
-use thiserror::Error;
 
 use super::{
     decode_link_analysis, ContractError, DecodeError, LinkAnalysisFingerprint, LinkAnalysisPackage,
@@ -26,12 +25,46 @@ const PRESERVATION_ROOTS: [&str; 3] = [
 ];
 
 /// Errors possible while loading and checking the embedded preservation pair.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum PreservationCorpusError {
-    #[error("embedded preservation link analysis did not decode: {0}")]
-    Decode(#[from] DecodeError),
-    #[error("embedded preservation link analysis does not cover the supplied source closure: {0}")]
-    Contract(#[from] ContractError),
+    Decode(DecodeError),
+    Contract(ContractError),
+}
+
+impl fmt::Display for PreservationCorpusError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(error) => write!(
+                f,
+                "embedded preservation link analysis did not decode: {error}"
+            ),
+            Self::Contract(error) => write!(
+                f,
+                "embedded preservation link analysis does not cover the supplied source closure: {error}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PreservationCorpusError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Decode(error) => Some(error),
+            Self::Contract(error) => Some(error),
+        }
+    }
+}
+
+impl From<DecodeError> for PreservationCorpusError {
+    fn from(error: DecodeError) -> Self {
+        Self::Decode(error)
+    }
+}
+
+impl From<ContractError> for PreservationCorpusError {
+    fn from(error: ContractError) -> Self {
+        Self::Contract(error)
+    }
 }
 
 /// The exact PARC root selection covered by the preservation link analysis.

@@ -756,7 +756,8 @@ mod tests {
             [OsString::from("one.so.2")]
         );
 
-        let root = tempfile::tempdir().unwrap();
+        let root =
+            crate::native::tempdir::TempDir::with_prefix_in(".tmp", &std::env::temp_dir()).unwrap();
         fs::write(root.path().join("libone.a"), b"archive").unwrap();
         fs::write(root.path().join("libone.so"), b"dynamic").unwrap();
         let names =

@@ -7,12 +7,14 @@
 mod aapcs;
 mod analyze;
 mod arm;
+mod binfmt;
 mod certify;
 mod error;
 mod inspect;
 mod probe;
 mod resolve;
 mod sysv;
+mod tempdir;
 mod validate;
 
 pub use analyze::{NativeAnalysisInput, NativeAnalyzer, NativeDeclarationRequest};

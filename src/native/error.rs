@@ -1,6 +1,4 @@
-use std::{io, path::PathBuf};
-
-use thiserror::Error;
+use std::{fmt, io, path::PathBuf};
 
 use crate::contract::ContractError;
 use crate::contract::DeclarationId;
@@ -11,84 +9,247 @@ pub type NativeResult<T> = Result<T, NativeError>;
 ///
 /// Every variant maps to a stable LINC diagnostic code so callers never need
 /// to classify failures by matching human-readable text.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum NativeError {
-    #[error("{operation} failed for {path}: {source}")]
     Io {
         operation: &'static str,
         path: PathBuf,
-        #[source]
         source: io::Error,
     },
-    #[error("artifact {path} exceeds the {limit}-byte inspection limit")]
-    ArtifactTooLarge { path: PathBuf, limit: u64 },
-    #[error("artifact {path} is empty")]
-    EmptyArtifact { path: PathBuf },
-    #[error("artifact {path} is truncated or corrupt: {detail}")]
-    CorruptArtifact { path: PathBuf, detail: String },
-    #[error("unsupported native artifact at {path}: {detail}")]
-    UnsupportedArtifact { path: PathBuf, detail: String },
-    #[error("artifact kind mismatch for {path}: expected {expected}, observed {observed}")]
+    ArtifactTooLarge {
+        path: PathBuf,
+        limit: u64,
+    },
+    EmptyArtifact {
+        path: PathBuf,
+    },
+    CorruptArtifact {
+        path: PathBuf,
+        detail: String,
+    },
+    UnsupportedArtifact {
+        path: PathBuf,
+        detail: String,
+    },
     ArtifactKindMismatch {
         path: PathBuf,
         expected: &'static str,
         observed: &'static str,
     },
-    #[error("artifact target mismatch for {path}: requested {requested}, observed {observed}")]
     TargetMismatch {
         path: PathBuf,
         requested: String,
         observed: String,
     },
-    #[error("invalid symbol in {path}: {detail}")]
-    InvalidSymbol { path: PathBuf, detail: String },
-    #[error("native provider {requested:?} was not found")]
-    MissingProvider { requested: std::ffi::OsString },
-    #[error("native provider {requested:?} is ambiguous: {candidates:?}")]
+    InvalidSymbol {
+        path: PathBuf,
+        detail: String,
+    },
+    MissingProvider {
+        requested: std::ffi::OsString,
+    },
     AmbiguousProvider {
         requested: std::ffi::OsString,
         candidates: Vec<PathBuf>,
     },
-    #[error("native provider dependency cycle includes {path}")]
-    DependencyCycle { path: PathBuf },
-    #[error("unsupported native input for this certified lane: {detail}")]
-    UnsupportedInput { detail: String },
-    #[error("invalid native execution policy: {detail}")]
-    InvalidPolicy { detail: String },
-    #[error("tool identity check failed for {path}: {detail}")]
-    ToolIdentity { path: PathBuf, detail: String },
-    #[error("probe process timed out after {millis} ms")]
-    ProbeTimeout { millis: u64 },
-    #[error("probe process exceeded the {limit}-byte output limit")]
-    ProbeOutputLimit { limit: u64 },
-    #[error("probe process exited unsuccessfully: {detail}")]
-    ProbeNonzero { detail: String },
-    #[error("probe output did not satisfy the evidence protocol: {detail}")]
-    ProbeParserGap { detail: String },
-    #[error("probe process left inherited output streams open")]
+    DependencyCycle {
+        path: PathBuf,
+    },
+    UnsupportedInput {
+        detail: String,
+    },
+    InvalidPolicy {
+        detail: String,
+    },
+    ToolIdentity {
+        path: PathBuf,
+        detail: String,
+    },
+    ProbeTimeout {
+        millis: u64,
+    },
+    ProbeOutputLimit {
+        limit: u64,
+    },
+    ProbeNonzero {
+        detail: String,
+    },
+    ProbeParserGap {
+        detail: String,
+    },
     ProbeUnsafeStreams,
-    #[error("cross-target execution requires an explicit runner: {target}")]
-    MissingCrossRunner { target: String },
-    #[error("runner evidence is invalid: {detail}")]
-    InvalidRunner { detail: String },
-    #[error("probe compiler identity does not match the requested target: {detail}")]
-    CompilerIdentityMismatch { detail: String },
-    #[error("symbol evidence for declaration {declaration} was rejected: {detail}")]
+    MissingCrossRunner {
+        target: String,
+    },
+    InvalidRunner {
+        detail: String,
+    },
+    CompilerIdentityMismatch {
+        detail: String,
+    },
     SymbolRejected {
         declaration: DeclarationId,
         detail: String,
     },
-    #[error("ABI evidence for declaration {declaration} was rejected: {detail}")]
     AbiMismatch {
         declaration: DeclarationId,
         detail: String,
     },
-    #[error("source type is outside the certified probe profile: {detail}")]
-    UnsupportedProbeType { detail: String },
-    #[error("the certified probe closure cannot be rendered: {detail}")]
-    ProbeRender { detail: String },
-    #[error("contract construction rejected native evidence: {0}")]
-    Contract(#[from] ContractError),
+    UnsupportedProbeType {
+        detail: String,
+    },
+    ProbeRender {
+        detail: String,
+    },
+    Contract(ContractError),
+}
+
+impl fmt::Display for NativeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io {
+                operation,
+                path,
+                source,
+            } => write!(
+                f,
+                "{operation} failed for {path}: {source}",
+                path = path.display()
+            ),
+            Self::ArtifactTooLarge { path, limit } => write!(
+                f,
+                "artifact {path} exceeds the {limit}-byte inspection limit",
+                path = path.display()
+            ),
+            Self::EmptyArtifact { path } => {
+                write!(f, "artifact {path} is empty", path = path.display())
+            }
+            Self::CorruptArtifact { path, detail } => write!(
+                f,
+                "artifact {path} is truncated or corrupt: {detail}",
+                path = path.display()
+            ),
+            Self::UnsupportedArtifact { path, detail } => write!(
+                f,
+                "unsupported native artifact at {path}: {detail}",
+                path = path.display()
+            ),
+            Self::ArtifactKindMismatch {
+                path,
+                expected,
+                observed,
+            } => write!(
+                f,
+                "artifact kind mismatch for {path}: expected {expected}, observed {observed}",
+                path = path.display()
+            ),
+            Self::TargetMismatch {
+                path,
+                requested,
+                observed,
+            } => write!(
+                f,
+                "artifact target mismatch for {path}: requested {requested}, observed {observed}",
+                path = path.display()
+            ),
+            Self::InvalidSymbol { path, detail } => write!(
+                f,
+                "invalid symbol in {path}: {detail}",
+                path = path.display()
+            ),
+            Self::MissingProvider { requested } => {
+                write!(f, "native provider {requested:?} was not found")
+            }
+            Self::AmbiguousProvider {
+                requested,
+                candidates,
+            } => write!(
+                f,
+                "native provider {requested:?} is ambiguous: {candidates:?}"
+            ),
+            Self::DependencyCycle { path } => write!(
+                f,
+                "native provider dependency cycle includes {path}",
+                path = path.display()
+            ),
+            Self::UnsupportedInput { detail } => write!(
+                f,
+                "unsupported native input for this certified lane: {detail}"
+            ),
+            Self::InvalidPolicy { detail } => {
+                write!(f, "invalid native execution policy: {detail}")
+            }
+            Self::ToolIdentity { path, detail } => write!(
+                f,
+                "tool identity check failed for {path}: {detail}",
+                path = path.display()
+            ),
+            Self::ProbeTimeout { millis } => write!(f, "probe process timed out after {millis} ms"),
+            Self::ProbeOutputLimit { limit } => {
+                write!(f, "probe process exceeded the {limit}-byte output limit")
+            }
+            Self::ProbeNonzero { detail } => {
+                write!(f, "probe process exited unsuccessfully: {detail}")
+            }
+            Self::ProbeParserGap { detail } => write!(
+                f,
+                "probe output did not satisfy the evidence protocol: {detail}"
+            ),
+            Self::ProbeUnsafeStreams => {
+                f.write_str("probe process left inherited output streams open")
+            }
+            Self::MissingCrossRunner { target } => write!(
+                f,
+                "cross-target execution requires an explicit runner: {target}"
+            ),
+            Self::InvalidRunner { detail } => write!(f, "runner evidence is invalid: {detail}"),
+            Self::CompilerIdentityMismatch { detail } => write!(
+                f,
+                "probe compiler identity does not match the requested target: {detail}"
+            ),
+            Self::SymbolRejected {
+                declaration,
+                detail,
+            } => write!(
+                f,
+                "symbol evidence for declaration {declaration} was rejected: {detail}"
+            ),
+            Self::AbiMismatch {
+                declaration,
+                detail,
+            } => write!(
+                f,
+                "ABI evidence for declaration {declaration} was rejected: {detail}"
+            ),
+            Self::UnsupportedProbeType { detail } => write!(
+                f,
+                "source type is outside the certified probe profile: {detail}"
+            ),
+            Self::ProbeRender { detail } => write!(
+                f,
+                "the certified probe closure cannot be rendered: {detail}"
+            ),
+            Self::Contract(error) => {
+                write!(f, "contract construction rejected native evidence: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for NativeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Contract(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<ContractError> for NativeError {
+    fn from(error: ContractError) -> Self {
+        Self::Contract(error)
+    }
 }
 
 impl NativeError {
