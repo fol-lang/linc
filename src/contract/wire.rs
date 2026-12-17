@@ -10,8 +10,7 @@ use parc::contract::{
     Environment, ExactInteger, NormalizedCompilerArg, ObjectFormat, OperatingSystem, SchemaHeader,
     Signedness, SourceFingerprint, TargetFingerprint,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
+use parc::json::{self, RawValue};
 
 use super::{
     AbiProbeEvidence, AbiProbeEvidenceInput, AnalysisPolicy, AnalysisPolicyInput,
@@ -34,31 +33,55 @@ use super::{
 };
 use crate::contract::package::LinkAnalysisPackageParts;
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 pub(crate) struct RawLinkAnalysisEnvelope {
     pub kind: String,
     pub schema: SchemaHeader,
     pub fingerprint: LinkAnalysisFingerprint,
     pub payload: Box<RawValue>,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    RawLinkAnalysisEnvelope {
+        kind: "kind",
+        schema: "schema",
+        fingerprint: "fingerprint",
+        payload: "payload",
+    }
+}
 
-#[derive(Debug, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 pub(crate) struct LinkAnalysisEnvelope<'a> {
     pub kind: &'static str,
     pub schema: &'a SchemaHeader,
     pub fingerprint: LinkAnalysisFingerprint,
     pub payload: LinkAnalysisPackageWire,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    LinkAnalysisEnvelope<'a> {
+        kind: "kind",
+        schema: "schema",
+        fingerprint: "fingerprint",
+        payload: "payload",
+    }
+}
 
 /// Lossless host-native `OsString` representation. A decoder never guesses a
 /// conversion for a foreign platform's path units.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "platform", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 enum NativeStringWire {
     UnixBytes { bytes: Vec<u8> },
     WindowsUtf16 { units: Vec<u16> },
+}
+parc::json_enum! {
+    #[tag = "platform"] #[deny_unknown_fields]
+    NativeStringWire {
+        UnixBytes: "unix_bytes" { bytes: "bytes" },
+        WindowsUtf16: "windows_utf16" { units: "units" },
+    }
 }
 
 impl NativeStringWire {
@@ -111,13 +134,7 @@ impl NativeStringWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone)]
 enum NativeInputWire {
     SearchNative(NativeStringWire),
     ObjectPath(NativeStringWire),
@@ -134,6 +151,23 @@ enum NativeInputWire {
     },
     GroupStart,
     GroupEnd,
+}
+parc::json_enum! {
+    #[tag = "kind"] #[content = "value"] #[deny_unknown_fields]
+    NativeInputWire {
+        SearchNative: "search_native" (_),
+        ObjectPath: "object_path" (_),
+        StaticLibraryPath: "static_library_path" (_),
+        DynamicLibraryPath: "dynamic_library_path" (_),
+        ImportLibraryPath: "import_library_path" (_),
+        FrameworkPath: "framework_path" (_),
+        StaticLibraryName: "static_library_name" (_),
+        DynamicLibraryName: "dynamic_library_name" (_),
+        ImportLibraryName: "import_library_name" (_),
+        FrameworkName: "framework_name" { name: "name", search_path: "search_path" },
+        GroupStart: "group_start",
+        GroupEnd: "group_end",
+    }
 }
 
 impl NativeInputWire {
@@ -200,11 +234,17 @@ impl NativeInputWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct ProbeEnvironmentEntryWire {
     name: String,
     value: ProbeEnvironmentValue,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ProbeEnvironmentEntryWire {
+        name: "name",
+        value: "value",
+    }
 }
 
 impl ProbeEnvironmentEntryWire {
@@ -220,12 +260,19 @@ impl ProbeEnvironmentEntryWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct ProbeEnvironmentIdentityWire {
     policy: ProbeEnvironmentPolicy,
     entries: Vec<ProbeEnvironmentEntryWire>,
     fingerprint: ContentFingerprint,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ProbeEnvironmentIdentityWire {
+        policy: "policy",
+        entries: "entries",
+        fingerprint: "fingerprint",
+    }
 }
 
 impl ProbeEnvironmentIdentityWire {
@@ -262,12 +309,19 @@ impl ProbeEnvironmentIdentityWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct ProbeExecutionPolicyWire {
     temporary_parent: NativeStringWire,
     environment: ProbeEnvironmentIdentityWire,
     limits: ProbeResourceLimits,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ProbeExecutionPolicyWire {
+        temporary_parent: "temporary_parent",
+        environment: "environment",
+        limits: "limits",
+    }
 }
 
 impl ProbeExecutionPolicyWire {
@@ -288,8 +342,7 @@ impl ProbeExecutionPolicyWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 enum RunnerPolicyWire {
     Unavailable,
     Explicit {
@@ -297,6 +350,17 @@ enum RunnerPolicyWire {
         executable_fingerprint: ArtifactFingerprint,
         arguments: Vec<ProbeRunnerArgumentWire>,
     },
+}
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    RunnerPolicyWire {
+        Unavailable: "unavailable",
+        Explicit: "explicit" {
+            program: "program",
+            executable_fingerprint: "executable_fingerprint",
+            arguments: "arguments",
+        },
+    }
 }
 
 impl RunnerPolicyWire {
@@ -335,8 +399,7 @@ impl RunnerPolicyWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct AnalysisPolicyWire {
     resolution: ResolutionPolicy,
     probe: ProbePolicy,
@@ -345,6 +408,18 @@ struct AnalysisPolicyWire {
     callable_abi_evidence: EvidenceAcceptancePolicy,
     weak_symbols: WeakSymbolPolicy,
     probe_execution: ProbeExecutionPolicyWire,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    AnalysisPolicyWire {
+        resolution: "resolution",
+        probe: "probe",
+        runner: "runner",
+        layout_evidence: "layout_evidence",
+        callable_abi_evidence: "callable_abi_evidence",
+        weak_symbols: "weak_symbols",
+        probe_execution: "probe_execution",
+    }
 }
 
 impl AnalysisPolicyWire {
@@ -373,8 +448,7 @@ impl AnalysisPolicyWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct ObservedTargetWire {
     target_fingerprint: TargetFingerprint,
     architecture: Architecture,
@@ -386,6 +460,21 @@ struct ObservedTargetWire {
     abi: NativeAbi,
     linker: LinkerFlavor,
     crt: CrtFlavor,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ObservedTargetWire {
+        target_fingerprint: "target_fingerprint",
+        architecture: "architecture",
+        operating_system: "operating_system",
+        environment: "environment",
+        object_format: "object_format",
+        endian: "endian",
+        pointer_width: "pointer_width",
+        abi: "abi",
+        linker: "linker",
+        crt: "crt",
+    }
 }
 
 impl ObservedTargetWire {
@@ -421,8 +510,7 @@ impl ObservedTargetWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct ResolvedArtifactWire {
     provider_id: ProviderId,
     artifact_fingerprint: ArtifactFingerprint,
@@ -431,6 +519,18 @@ struct ResolvedArtifactWire {
     resolution: ProviderResolution,
     provenance: ProviderProvenance,
     observed_target: ObservedTargetWire,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ResolvedArtifactWire {
+        provider_id: "provider_id",
+        artifact_fingerprint: "artifact_fingerprint",
+        canonical_path: "canonical_path",
+        kind: "kind",
+        resolution: "resolution",
+        provenance: "provenance",
+        observed_target: "observed_target",
+    }
 }
 
 impl ResolvedArtifactWire {
@@ -462,8 +562,7 @@ impl ResolvedArtifactWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct SymbolRecordWire {
     id: ArtifactSymbolId,
     name: String,
@@ -478,6 +577,24 @@ struct SymbolRecordWire {
     address: Option<u64>,
     section: Option<Vec<u8>>,
     archive_member: Option<Vec<u8>>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    SymbolRecordWire {
+        id: "id",
+        name: "name",
+        raw_name: "raw_name",
+        version: "version",
+        direction: "direction",
+        kind: "kind",
+        binding: "binding",
+        visibility: "visibility",
+        decoration: "decoration",
+        size: "size",
+        address: "address",
+        section: "section",
+        archive_member: "archive_member",
+    }
 }
 
 impl SymbolRecordWire {
@@ -519,12 +636,19 @@ impl SymbolRecordWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct DependencyEdgeWire {
     requested: NativeStringWire,
     provider: Option<ProviderId>,
     provenance: DependencyProvenance,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    DependencyEdgeWire {
+        requested: "requested",
+        provider: "provider",
+        provenance: "provenance",
+    }
 }
 
 impl DependencyEdgeWire {
@@ -545,12 +669,19 @@ impl DependencyEdgeWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct InspectionToolIdentityWire {
     kind: InspectionToolKind,
     version: String,
     implementation_fingerprint: ContentFingerprint,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    InspectionToolIdentityWire {
+        kind: "kind",
+        version: "version",
+        implementation_fingerprint: "implementation_fingerprint",
+    }
 }
 
 impl InspectionToolIdentityWire {
@@ -567,12 +698,19 @@ impl InspectionToolIdentityWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct InspectionParserIdentityWire {
     kind: InspectionParserKind,
     version: String,
     implementation_fingerprint: ContentFingerprint,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    InspectionParserIdentityWire {
+        kind: "kind",
+        version: "version",
+        implementation_fingerprint: "implementation_fingerprint",
+    }
 }
 
 impl InspectionParserIdentityWire {
@@ -589,11 +727,17 @@ impl InspectionParserIdentityWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct InspectionProvenanceWire {
     tool: InspectionToolIdentityWire,
     parsers: Vec<InspectionParserIdentityWire>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    InspectionProvenanceWire {
+        tool: "tool",
+        parsers: "parsers",
+    }
 }
 
 impl InspectionProvenanceWire {
@@ -635,13 +779,21 @@ impl InspectionProvenanceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct SymbolInventoryWire {
     artifact: ResolvedArtifactWire,
     inspection: InspectionProvenanceWire,
     symbols: Vec<SymbolRecordWire>,
     dependency_edges: Vec<DependencyEdgeWire>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    SymbolInventoryWire {
+        artifact: "artifact",
+        inspection: "inspection",
+        symbols: "symbols",
+        dependency_edges: "dependency_edges",
+    }
 }
 
 impl SymbolInventoryWire {
@@ -679,17 +831,19 @@ impl SymbolInventoryWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone)]
 enum ProbeCompilerArgumentWire {
     Literal(NativeStringWire),
     ProbeSource,
     OutputArtifact,
+}
+parc::json_enum! {
+    #[tag = "kind"] #[content = "value"] #[deny_unknown_fields]
+    ProbeCompilerArgumentWire {
+        Literal: "literal" (_),
+        ProbeSource: "probe_source",
+        OutputArtifact: "output_artifact",
+    }
 }
 
 impl ProbeCompilerArgumentWire {
@@ -712,16 +866,17 @@ impl ProbeCompilerArgumentWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone)]
 enum ProbeRunnerArgumentWire {
     Literal(NativeStringWire),
     ProbeExecutable,
+}
+parc::json_enum! {
+    #[tag = "kind"] #[content = "value"] #[deny_unknown_fields]
+    ProbeRunnerArgumentWire {
+        Literal: "literal" (_),
+        ProbeExecutable: "probe_executable",
+    }
 }
 
 impl ProbeRunnerArgumentWire {
@@ -742,8 +897,7 @@ impl ProbeRunnerArgumentWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 enum ProbeRunnerEvidenceWire {
     NotExecuted,
     Executed {
@@ -751,6 +905,17 @@ enum ProbeRunnerEvidenceWire {
         executable_fingerprint: ArtifactFingerprint,
         arguments: Vec<ProbeRunnerArgumentWire>,
     },
+}
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    ProbeRunnerEvidenceWire {
+        NotExecuted: "not_executed",
+        Executed: "executed" {
+            executable_path: "executable_path",
+            executable_fingerprint: "executable_fingerprint",
+            arguments: "arguments",
+        },
+    }
 }
 
 impl ProbeRunnerEvidenceWire {
@@ -791,8 +956,7 @@ impl ProbeRunnerEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct AbiProbeEvidenceWire {
     id: ProbeEvidenceId,
     source_fingerprint: SourceFingerprint,
@@ -809,6 +973,26 @@ struct AbiProbeEvidenceWire {
     runner: ProbeRunnerEvidenceWire,
     execution_result: Option<ProbeProcessResult>,
     subject_outcomes: Vec<ProbeSubjectOutcome>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    AbiProbeEvidenceWire {
+        id: "id",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        compiler: "compiler",
+        compiler_executable: "compiler_executable",
+        compiler_arguments: "compiler_arguments",
+        abi_flags: "abi_flags",
+        probe_source_fingerprint: "probe_source_fingerprint",
+        subjects: "subjects",
+        method: "method",
+        execution_policy: "execution_policy",
+        compile_result: "compile_result",
+        runner: "runner",
+        execution_result: "execution_result",
+        subject_outcomes: "subject_outcomes",
+    }
 }
 
 impl AbiProbeEvidenceWire {
@@ -870,13 +1054,21 @@ impl AbiProbeEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct FieldLayoutEvidenceWire {
     child: ChildId,
     offset_bits: u64,
     size_bits: Option<u64>,
     alignment_bits: Option<u32>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    FieldLayoutEvidenceWire {
+        child: "child",
+        offset_bits: "offset_bits",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits",
+    }
 }
 
 impl FieldLayoutEvidenceWire {
@@ -899,11 +1091,17 @@ impl FieldLayoutEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct EnumVariantEvidenceWire {
     child: ChildId,
     value: ExactInteger,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    EnumVariantEvidenceWire {
+        child: "child",
+        value: "value",
+    }
 }
 
 impl EnumVariantEvidenceWire {
@@ -919,8 +1117,7 @@ impl EnumVariantEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct RecordLayoutEvidenceWire {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -931,6 +1128,20 @@ struct RecordLayoutEvidenceWire {
     probe: ProbeEvidenceId,
     source: EvidenceSource,
     confidence: EvidenceConfidence,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    RecordLayoutEvidenceWire {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits",
+        fields: "fields",
+        probe: "probe",
+        source: "source",
+        confidence: "confidence",
+    }
 }
 
 impl RecordLayoutEvidenceWire {
@@ -971,8 +1182,7 @@ impl RecordLayoutEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct EnumLayoutEvidenceWire {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -984,6 +1194,21 @@ struct EnumLayoutEvidenceWire {
     probe: ProbeEvidenceId,
     source: EvidenceSource,
     confidence: EvidenceConfidence,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    EnumLayoutEvidenceWire {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        storage_bits: "storage_bits",
+        alignment_bits: "alignment_bits",
+        signedness: "signedness",
+        variants: "variants",
+        probe: "probe",
+        source: "source",
+        confidence: "confidence",
+    }
 }
 
 impl EnumLayoutEvidenceWire {
@@ -1030,16 +1255,17 @@ impl EnumLayoutEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "evidence",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone)]
 enum LayoutEvidenceWire {
     Record(RecordLayoutEvidenceWire),
     Enum(EnumLayoutEvidenceWire),
+}
+parc::json_enum! {
+    #[tag = "kind"] #[content = "evidence"] #[deny_unknown_fields]
+    LayoutEvidenceWire {
+        Record: "record" (_),
+        Enum: "enum" (_),
+    }
 }
 
 impl LayoutEvidenceWire {
@@ -1062,8 +1288,7 @@ impl LayoutEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct DeclarationEvidenceWire {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -1072,6 +1297,18 @@ struct DeclarationEvidenceWire {
     symbol: SymbolAssessment,
     layout: LayoutAssessment,
     callable_abi: CallableAbiAssessment,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    DeclarationEvidenceWire {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        provider: "provider",
+        symbol: "symbol",
+        layout: "layout",
+        callable_abi: "callable_abi",
+    }
 }
 
 impl DeclarationEvidenceWire {
@@ -1100,8 +1337,7 @@ impl DeclarationEvidenceWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 struct LincDiagnosticWire {
     code: LincCode,
     severity: DiagnosticSeverity,
@@ -1110,6 +1346,18 @@ struct LincDiagnosticWire {
     declaration: Option<DeclarationId>,
     provider: Option<ProviderId>,
     context: LincDiagnosticContext,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    LincDiagnosticWire {
+        code: "code",
+        severity: "severity",
+        stage: "stage",
+        message: "message",
+        declaration: "declaration",
+        provider: "provider",
+        context: "context",
+    }
 }
 
 impl LincDiagnosticWire {
@@ -1138,13 +1386,7 @@ impl LincDiagnosticWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone)]
 enum LinkAtomWire {
     SearchNative(NativeStringWire),
     Object(ResolvedArtifactWire),
@@ -1158,6 +1400,23 @@ enum LinkAtomWire {
     },
     GroupStart,
     GroupEnd,
+}
+parc::json_enum! {
+    #[tag = "kind"] #[content = "value"] #[deny_unknown_fields]
+    LinkAtomWire {
+        SearchNative: "search_native" (_),
+        Object: "object" (_),
+        StaticLibrary: "static_library" (_),
+        DynamicLibrary: "dynamic_library" (_),
+        ImportLibrary: "import_library" (_),
+        Framework: "framework" {
+            name: "name",
+            search_path: "search_path",
+            artifact: "artifact",
+        },
+        GroupStart: "group_start",
+        GroupEnd: "group_end",
+    }
 }
 
 impl LinkAtomWire {
@@ -1210,9 +1469,12 @@ impl LinkAtomWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone)]
 struct ResolvedLinkPlanWire(Vec<LinkAtomWire>);
+parc::json_struct! {
+    #[transparent]
+    ResolvedLinkPlanWire(_)
+}
 
 impl ResolvedLinkPlanWire {
     fn from_domain(plan: &ResolvedLinkPlan) -> Self {
@@ -1233,8 +1495,7 @@ impl ResolvedLinkPlanWire {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub(crate) struct LinkAnalysisPackageWire {
     pub schema: SchemaHeader,
     pub fingerprint: LinkAnalysisFingerprint,
@@ -1248,6 +1509,23 @@ pub(crate) struct LinkAnalysisPackageWire {
     declaration_evidence: Vec<DeclarationEvidenceWire>,
     resolved_link_plan: ResolvedLinkPlanWire,
     diagnostics: Vec<LincDiagnosticWire>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    LinkAnalysisPackageWire {
+        schema: "schema",
+        fingerprint: "fingerprint",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        analysis_policy: "analysis_policy",
+        native_inputs: "native_inputs",
+        inventories: "inventories",
+        abi_probes: "abi_probes",
+        layouts: "layouts",
+        declaration_evidence: "declaration_evidence",
+        resolved_link_plan: "resolved_link_plan",
+        diagnostics: "diagnostics",
+    }
 }
 
 impl LinkAnalysisPackageWire {
@@ -1385,8 +1663,6 @@ impl LinkAnalysisPackageWire {
     }
 }
 
-#[derive(Serialize)]
-#[serde(deny_unknown_fields)]
 struct FingerprintPayload {
     schema: SchemaHeader,
     source_fingerprint: SourceFingerprint,
@@ -1400,11 +1676,28 @@ struct FingerprintPayload {
     resolved_link_plan: ResolvedLinkPlanWire,
     diagnostics: Vec<LincDiagnosticWire>,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    FingerprintPayload {
+        schema: "schema",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        analysis_policy: "analysis_policy",
+        native_inputs: "native_inputs",
+        inventories: "inventories",
+        abi_probes: "abi_probes",
+        layouts: "layouts",
+        declaration_evidence: "declaration_evidence",
+        resolved_link_plan: "resolved_link_plan",
+        diagnostics: "diagnostics",
+    }
+}
 
 pub(crate) fn canonical_payload_bytes(
     package: &LinkAnalysisPackage,
 ) -> Result<Vec<u8>, ContractError> {
-    serde_json::to_vec(&FingerprintPayload {
+    json::to_vec(&FingerprintPayload {
         schema: package.schema().clone(),
         source_fingerprint: package.source_fingerprint(),
         target_fingerprint: package.target_fingerprint(),

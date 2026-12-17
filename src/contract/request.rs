@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use parc::contract::CompleteSourcePackage;
-use serde::{Deserialize, Serialize};
 
 use super::{
     model::{native_has_nul, normalized_absolute_path},
@@ -9,8 +8,7 @@ use super::{
     ProbeRunnerArgument,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolutionPolicy {
     /// Only exact artifact paths are accepted.
     ExactPathsOnly,
@@ -19,27 +17,50 @@ pub enum ResolutionPolicy {
     /// The captured target toolchain search configuration may also be used.
     ToolchainSearch,
 }
+parc::json_enum! {
+    ResolutionPolicy {
+        ExactPathsOnly: "exact_paths_only",
+        HermeticSearch: "hermetic_search",
+        ToolchainSearch: "toolchain_search",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbePolicy {
     Disabled,
     CompileOnly,
     CompileAndRun,
 }
+parc::json_enum! {
+    ProbePolicy {
+        Disabled: "disabled",
+        CompileOnly: "compile_only",
+        CompileAndRun: "compile_and_run",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvidenceAcceptancePolicy {
     MeasuredOnly,
     AllowInferred,
 }
+parc::json_enum! {
+    EvidenceAcceptancePolicy {
+        MeasuredOnly: "measured_only",
+        AllowInferred: "allow_inferred",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeakSymbolPolicy {
     Reject,
     AllowUnique,
+}
+parc::json_enum! {
+    WeakSymbolPolicy {
+        Reject: "reject",
+        AllowUnique: "allow_unique",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

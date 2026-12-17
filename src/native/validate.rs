@@ -5,7 +5,7 @@ use parc::contract::{
     CompleteSourcePackage, ContentFingerprint, DeclarationId, FunctionPrototype,
     SourceDeclarationKind, SourceFingerprint, TargetFingerprint,
 };
-use serde::Serialize;
+use parc::json;
 
 use crate::contract::{
     canonical_symbol_spelling, AbiProbeEvidence, ArtifactSymbolId, CallableAbiAssessment,
@@ -17,8 +17,7 @@ use crate::contract::{
 
 use super::{NativeError, NativeResolution, NativeResult};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValuePassing {
     Direct,
     Indirect,
@@ -27,18 +26,36 @@ pub enum ValuePassing {
     RegistersAndStack,
     Ignore,
 }
+parc::json_enum! {
+    #[ser_only]
+    ValuePassing {
+        Direct: "direct",
+        Indirect: "indirect",
+        SplitRegisters: "split_registers",
+        Stack: "stack",
+        RegistersAndStack: "registers_and_stack",
+        Ignore: "ignore",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReturnConvention {
     Void,
     Direct,
     IndirectSret,
     RegisterPair,
 }
+parc::json_enum! {
+    #[ser_only]
+    ReturnConvention {
+        Void: "void",
+        Direct: "direct",
+        IndirectSret: "indirect_sret",
+        RegisterPair: "register_pair",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AapcsLocation {
     Core {
         first: u8,
@@ -57,6 +74,19 @@ pub enum AapcsLocation {
     IndirectResult {
         address_register: u8,
     },
+}
+parc::json_enum! {
+    #[tag = "kind"] #[ser_only]
+    AapcsLocation {
+        Core: "core" { first: "first", words: "words" },
+        Stack: "stack" { offset_bytes: "offset_bytes", size_bytes: "size_bytes" },
+        CoreAndStack: "core_and_stack" {
+            first: "first",
+            words: "words",
+            stack_size_bytes: "stack_size_bytes",
+        },
+        IndirectResult: "indirect_result" { address_register: "address_register" },
+    }
 }
 
 impl AapcsLocation {
@@ -97,15 +127,24 @@ impl AapcsLocation {
 }
 
 /// One measured ABI dimension, bound to the exact canonical PARC type.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbiDimension {
     source_type: ContentFingerprint,
     size_bits: u64,
     alignment_bits: u32,
     passing: ValuePassing,
-    #[serde(skip_serializing_if = "Option::is_none")]
     aapcs_location: Option<AapcsLocation>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    AbiDimension {
+        source_type: "source_type",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits",
+        passing: "passing",
+        aapcs_location: "aapcs_location" [skip_if = Option::is_none],
+    }
 }
 
 impl AbiDimension {
@@ -174,8 +213,7 @@ impl AbiDimension {
 
 /// Typed callable measurement. Its fingerprint is what a verified callable
 /// probe outcome binds into the durable contract.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbiShapeEvidence {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -186,6 +224,21 @@ pub struct AbiShapeEvidence {
     return_value: AbiDimension,
     return_convention: ReturnConvention,
     probe: ProbeEvidenceId,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    AbiShapeEvidence {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        calling_convention: "calling_convention",
+        variadic: "variadic",
+        parameters: "parameters",
+        return_value: "return_value",
+        return_convention: "return_convention",
+        probe: "probe",
+    }
 }
 
 impl AbiShapeEvidence {
@@ -251,7 +304,6 @@ impl AbiShapeEvidence {
     }
 
     pub fn fingerprint(&self) -> NativeResult<ContentFingerprint> {
-        #[derive(Serialize)]
         struct CallableShapeFingerprint<'a> {
             domain: &'static str,
             declaration: DeclarationId,
@@ -263,12 +315,26 @@ impl AbiShapeEvidence {
             return_value: &'a AbiDimension,
             return_convention: ReturnConvention,
         }
+        parc::json_struct! {
+            #[ser_only]
+            CallableShapeFingerprint<'a> {
+                domain: "domain",
+                declaration: "declaration",
+                source_fingerprint: "source_fingerprint",
+                target_fingerprint: "target_fingerprint",
+                calling_convention: "calling_convention",
+                variadic: "variadic",
+                parameters: "parameters",
+                return_value: "return_value",
+                return_convention: "return_convention",
+            }
+        }
 
         // Probe identity is deliberately excluded. The probe outcome binds
         // this fingerprint while the shape separately points back to that
         // probe; including the probe ID here would create a cryptographic
         // cycle because ProbeEvidenceId also commits to subject outcomes.
-        serde_json::to_vec(&CallableShapeFingerprint {
+        json::to_vec(&CallableShapeFingerprint {
             domain: "follang.linc.callable-abi-shape.v1",
             declaration: self.declaration,
             source_fingerprint: self.source_fingerprint,
@@ -946,7 +1012,7 @@ fn floating_layout(model: &CDataModel, floating: &CFloatingType) -> NativeResult
 }
 
 fn type_fingerprint(ty: &CType) -> NativeResult<ContentFingerprint> {
-    serde_json::to_vec(ty)
+    json::to_vec(ty)
         .map(|bytes| ContentFingerprint::from_content(&bytes))
         .map_err(|error| NativeError::InvalidPolicy {
             detail: format!("cannot canonicalize source type: {error}"),

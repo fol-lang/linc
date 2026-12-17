@@ -34,9 +34,6 @@ contracts = []
 native-inspection = ["contracts"]
 
 [dependencies]
-blake3 = "1"
-parc = { package = "follang-parc", version = "=0.16.0", git = "https://github.com/fol-lang/parc", rev = "97a2dee3453219f928738a1e7f96aad830909e17" }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "=1.0.145", features = ["raw_value"] }
+parc = { package = "follang-parc", version = "=0.16.0", git = "https://github.com/fol-lang/parc", rev = "7b3cc69ec14ee3f94d9b25d9048e2ffe3dd0c09c" }
 
 [dev-dependencies]

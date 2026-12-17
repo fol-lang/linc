@@ -4,7 +4,7 @@ use parc::contract::{
     CallingConvention, ChildId, CompilerIdentity, ContentFingerprint, DeclarationId, ExactInteger,
     NormalizedCompilerArg, Signedness, SourceFingerprint, TargetFingerprint,
 };
-use serde::{Deserialize, Serialize};
+use parc::json;
 
 use super::{
     model::{native_has_nul, native_units, normalized_absolute_path, validate_text},
@@ -12,12 +12,19 @@ use super::{
     SymbolDecoration, SymbolKind,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProbeSubject {
     RecordLayout { declaration: DeclarationId },
     EnumRepresentation { declaration: DeclarationId },
     CallableAbi { declaration: DeclarationId },
+}
+parc::json_enum! {
+    #[tag = "kind"] #[deny_unknown_fields]
+    ProbeSubject {
+        RecordLayout: "record_layout" { declaration: "declaration" },
+        EnumRepresentation: "enum_representation" { declaration: "declaration" },
+        CallableAbi: "callable_abi" { declaration: "declaration" },
+    }
 }
 
 impl ProbeSubject {
@@ -38,36 +45,61 @@ impl ProbeSubject {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProbeMethod {
     CompilerLayoutDump,
     CompileTimeAssertion,
     ExecutedHarness,
 }
+parc::json_enum! {
+    ProbeMethod {
+        CompilerLayoutDump: "compiler_layout_dump",
+        CompileTimeAssertion: "compile_time_assertion",
+        ExecutedHarness: "executed_harness",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeEnvironmentPolicy {
     Empty,
     Explicit,
     InheritAllowlisted,
 }
+parc::json_enum! {
+    ProbeEnvironmentPolicy {
+        Empty: "empty",
+        Explicit: "explicit",
+        InheritAllowlisted: "inherit_allowlisted",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeEnvironmentValue {
     Unset,
     Set {
         value_fingerprint: ContentFingerprint,
     },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    ProbeEnvironmentValue {
+        Unset: "unset",
+        Set: "set" { value_fingerprint: "value_fingerprint" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeEnvironmentEntry {
     name: String,
     value: ProbeEnvironmentValue,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    ProbeEnvironmentEntry {
+        name: "name",
+        value: "value",
+    }
 }
 
 impl ProbeEnvironmentEntry {
@@ -90,12 +122,20 @@ impl ProbeEnvironmentEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeEnvironmentIdentity {
     policy: ProbeEnvironmentPolicy,
     entries: Vec<ProbeEnvironmentEntry>,
     fingerprint: ContentFingerprint,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    ProbeEnvironmentIdentity {
+        policy: "policy",
+        entries: "entries",
+        fingerprint: "fingerprint",
+    }
 }
 
 impl ProbeEnvironmentIdentity {
@@ -164,13 +204,20 @@ fn derive_environment_fingerprint(
     policy: ProbeEnvironmentPolicy,
     entries: &[ProbeEnvironmentEntry],
 ) -> Result<ContentFingerprint, ContractError> {
-    #[derive(Serialize)]
     struct EnvironmentFingerprintPayload<'a> {
         domain: &'static str,
         policy: ProbeEnvironmentPolicy,
         entries: &'a [ProbeEnvironmentEntry],
     }
-    serde_json::to_vec(&EnvironmentFingerprintPayload {
+    parc::json_struct! {
+        #[ser_only]
+        EnvironmentFingerprintPayload<'a> {
+            domain: "domain",
+            policy: "policy",
+            entries: "entries",
+        }
+    }
+    json::to_vec(&EnvironmentFingerprintPayload {
         domain: "follang.linc.probe-environment.v1",
         policy,
         entries,
@@ -179,13 +226,21 @@ fn derive_environment_fingerprint(
     .map_err(canonical_error)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProbeResourceLimits {
     wall_time_millis: u64,
     max_memory_bytes: u64,
     max_output_bytes: u64,
     max_processes: u32,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ProbeResourceLimits {
+        wall_time_millis: "wall_time_millis",
+        max_memory_bytes: "max_memory_bytes",
+        max_output_bytes: "max_output_bytes",
+        max_processes: "max_processes",
+    }
 }
 
 impl ProbeResourceLimits {
@@ -277,20 +332,34 @@ impl ProbeExecutionPolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeProcessStatus {
     Exited { code: i32 },
     Signaled { signal: i32 },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    ProbeProcessStatus {
+        Exited: "exited" { code: "code" },
+        Signaled: "signaled" { signal: "signal" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeProcessResult {
     status: ProbeProcessStatus,
     stdout_fingerprint: ContentFingerprint,
     stderr_fingerprint: ContentFingerprint,
     output_artifact: Option<ArtifactFingerprint>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ProbeProcessResult {
+        status: "status",
+        stdout_fingerprint: "stdout_fingerprint",
+        stderr_fingerprint: "stderr_fingerprint",
+        output_artifact: "output_artifact",
+    }
 }
 
 impl ProbeProcessResult {
@@ -329,8 +398,7 @@ impl ProbeProcessResult {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeSubjectStatus {
     Verified {
         evidence_fingerprint: ContentFingerprint,
@@ -339,12 +407,25 @@ pub enum ProbeSubjectStatus {
         code: LincCode,
     },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    ProbeSubjectStatus {
+        Verified: "verified" { evidence_fingerprint: "evidence_fingerprint" },
+        Rejected: "rejected" { code: "code" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeSubjectOutcome {
     subject: ProbeSubject,
     status: ProbeSubjectStatus,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ProbeSubjectOutcome {
+        subject: "subject",
+        status: "status",
+    }
 }
 
 impl ProbeSubjectOutcome {
@@ -712,7 +793,7 @@ fn derive_probe_id(input: &AbiProbeEvidenceInput) -> Result<ProbeEvidenceId, Con
     let mut fields = vec![
         input.source_fingerprint.as_bytes().to_vec(),
         input.target_fingerprint.as_bytes().to_vec(),
-        serde_json::to_vec(&input.compiler).map_err(canonical_error)?,
+        json::to_vec(&input.compiler).map_err(canonical_error)?,
     ];
     push_native_string_fields(&mut fields, input.compiler_executable.as_os_str());
     fields.push(
@@ -733,18 +814,18 @@ fn derive_probe_id(input: &AbiProbeEvidenceInput) -> Result<ProbeEvidenceId, Con
         }
     }
     fields.extend([
-        serde_json::to_vec(&input.abi_flags).map_err(canonical_error)?,
+        json::to_vec(&input.abi_flags).map_err(canonical_error)?,
         input.probe_source_fingerprint.as_bytes().to_vec(),
-        serde_json::to_vec(&input.subjects).map_err(canonical_error)?,
-        serde_json::to_vec(&input.method).map_err(canonical_error)?,
+        json::to_vec(&input.subjects).map_err(canonical_error)?,
+        json::to_vec(&input.method).map_err(canonical_error)?,
     ]);
     push_native_string_fields(
         &mut fields,
         input.execution_policy.temporary_parent().as_os_str(),
     );
-    fields.push(serde_json::to_vec(input.execution_policy.environment()).map_err(canonical_error)?);
-    fields.push(serde_json::to_vec(&input.execution_policy.limits()).map_err(canonical_error)?);
-    fields.push(serde_json::to_vec(&input.compile_result).map_err(canonical_error)?);
+    fields.push(json::to_vec(input.execution_policy.environment()).map_err(canonical_error)?);
+    fields.push(json::to_vec(&input.execution_policy.limits()).map_err(canonical_error)?);
+    fields.push(json::to_vec(&input.compile_result).map_err(canonical_error)?);
     match &input.runner {
         ProbeRunnerEvidence::NotExecuted => fields.push(b"not-executed".to_vec()),
         ProbeRunnerEvidence::Executed {
@@ -768,8 +849,8 @@ fn derive_probe_id(input: &AbiProbeEvidenceInput) -> Result<ProbeEvidenceId, Con
             }
         }
     }
-    fields.push(serde_json::to_vec(&input.execution_result).map_err(canonical_error)?);
-    fields.push(serde_json::to_vec(&input.subject_outcomes).map_err(canonical_error)?);
+    fields.push(json::to_vec(&input.execution_result).map_err(canonical_error)?);
+    fields.push(json::to_vec(&input.subject_outcomes).map_err(canonical_error)?);
     Ok(ProbeEvidenceId::derive(&fields))
 }
 
@@ -779,27 +860,40 @@ fn push_native_string_fields(fields: &mut Vec<Vec<u8>>, value: &std::ffi::OsStr)
     fields.push(units);
 }
 
-fn canonical_error(error: serde_json::Error) -> ContractError {
+fn canonical_error(error: json::Error) -> ContractError {
     ContractError::Canonical {
         message: error.to_string(),
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EvidenceSource {
     CompilerProbe,
     DebugInfo,
     ObjectMetadata,
     Corroborated,
 }
+parc::json_enum! {
+    EvidenceSource {
+        CompilerProbe: "compiler_probe",
+        DebugInfo: "debug_info",
+        ObjectMetadata: "object_metadata",
+        Corroborated: "corroborated",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EvidenceConfidence {
     Corroborated,
     Measured,
     Inferred,
+}
+parc::json_enum! {
+    EvidenceConfidence {
+        Corroborated: "corroborated",
+        Measured: "measured",
+        Inferred: "inferred",
+    }
 }
 
 impl EvidenceConfidence {
@@ -808,13 +902,22 @@ impl EvidenceConfidence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldLayoutEvidence {
     child: ChildId,
     offset_bits: u64,
     size_bits: Option<u64>,
     alignment_bits: Option<u32>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    FieldLayoutEvidence {
+        child: "child",
+        offset_bits: "offset_bits",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits",
+    }
 }
 
 impl FieldLayoutEvidence {
@@ -859,11 +962,18 @@ impl FieldLayoutEvidence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnumVariantEvidence {
     child: ChildId,
     value: ExactInteger,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    EnumVariantEvidence {
+        child: "child",
+        value: "value",
+    }
 }
 
 impl EnumVariantEvidence {
@@ -880,8 +990,7 @@ impl EnumVariantEvidence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordLayoutEvidence {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -892,6 +1001,21 @@ pub struct RecordLayoutEvidence {
     probe: ProbeEvidenceId,
     source: EvidenceSource,
     confidence: EvidenceConfidence,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    RecordLayoutEvidence {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits",
+        fields: "fields",
+        probe: "probe",
+        source: "source",
+        confidence: "confidence",
+    }
 }
 
 impl RecordLayoutEvidence {
@@ -966,7 +1090,6 @@ impl RecordLayoutEvidence {
     /// including the probe ID would create a cryptographic cycle because the
     /// probe ID also commits to its subject outcomes.
     pub fn fingerprint(&self) -> Result<ContentFingerprint, ContractError> {
-        #[derive(Serialize)]
         struct RecordLayoutFingerprint<'a> {
             domain: &'static str,
             declaration: DeclarationId,
@@ -978,8 +1101,22 @@ impl RecordLayoutEvidence {
             source: EvidenceSource,
             confidence: EvidenceConfidence,
         }
+        parc::json_struct! {
+            #[ser_only]
+            RecordLayoutFingerprint<'a> {
+                domain: "domain",
+                declaration: "declaration",
+                source_fingerprint: "source_fingerprint",
+                target_fingerprint: "target_fingerprint",
+                size_bits: "size_bits",
+                alignment_bits: "alignment_bits",
+                fields: "fields",
+                source: "source",
+                confidence: "confidence",
+            }
+        }
 
-        serde_json::to_vec(&RecordLayoutFingerprint {
+        json::to_vec(&RecordLayoutFingerprint {
             domain: "follang.linc.record-layout-shape.v1",
             declaration: self.declaration,
             source_fingerprint: self.source_fingerprint,
@@ -995,8 +1132,7 @@ impl RecordLayoutEvidence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnumLayoutEvidence {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -1008,6 +1144,22 @@ pub struct EnumLayoutEvidence {
     probe: ProbeEvidenceId,
     source: EvidenceSource,
     confidence: EvidenceConfidence,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    EnumLayoutEvidence {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        storage_bits: "storage_bits",
+        alignment_bits: "alignment_bits",
+        signedness: "signedness",
+        variants: "variants",
+        probe: "probe",
+        source: "source",
+        confidence: "confidence",
+    }
 }
 
 impl EnumLayoutEvidence {
@@ -1086,7 +1238,6 @@ impl EnumLayoutEvidence {
     /// The probe back-reference is excluded for the same reason as
     /// [`RecordLayoutEvidence::fingerprint`].
     pub fn fingerprint(&self) -> Result<ContentFingerprint, ContractError> {
-        #[derive(Serialize)]
         struct EnumLayoutFingerprint<'a> {
             domain: &'static str,
             declaration: DeclarationId,
@@ -1099,8 +1250,23 @@ impl EnumLayoutEvidence {
             source: EvidenceSource,
             confidence: EvidenceConfidence,
         }
+        parc::json_struct! {
+            #[ser_only]
+            EnumLayoutFingerprint<'a> {
+                domain: "domain",
+                declaration: "declaration",
+                source_fingerprint: "source_fingerprint",
+                target_fingerprint: "target_fingerprint",
+                storage_bits: "storage_bits",
+                alignment_bits: "alignment_bits",
+                signedness: "signedness",
+                variants: "variants",
+                source: "source",
+                confidence: "confidence",
+            }
+        }
 
-        serde_json::to_vec(&EnumLayoutFingerprint {
+        json::to_vec(&EnumLayoutFingerprint {
             domain: "follang.linc.enum-layout-shape.v1",
             declaration: self.declaration,
             source_fingerprint: self.source_fingerprint,
@@ -1117,16 +1283,17 @@ impl EnumLayoutEvidence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(
-    tag = "kind",
-    content = "evidence",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayoutEvidence {
     Record(RecordLayoutEvidence),
     Enum(EnumLayoutEvidence),
+}
+parc::json_enum! {
+    #[tag = "kind"] #[content = "evidence"] #[deny_unknown_fields] #[ser_only]
+    LayoutEvidence {
+        Record: "record" (_),
+        Enum: "enum" (_),
+    }
 }
 
 impl LayoutEvidence {
@@ -1181,11 +1348,17 @@ impl LayoutEvidence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SymbolReference {
     provider: ProviderId,
     symbol: ArtifactSymbolId,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    SymbolReference {
+        provider: "provider",
+        symbol: "symbol",
+    }
 }
 
 impl SymbolReference {
@@ -1202,8 +1375,7 @@ impl SymbolReference {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderAssessment {
     NotRequired,
     Resolved {
@@ -1218,9 +1390,21 @@ pub enum ProviderAssessment {
         code: LincCode,
     },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    ProviderAssessment {
+        NotRequired: "not_required",
+        Resolved: "resolved" {
+            provider: "provider",
+            artifact_fingerprint: "artifact_fingerprint",
+        },
+        Unresolved: "unresolved",
+        Ambiguous: "ambiguous" { providers: "providers" },
+        Rejected: "rejected" { code: "code" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SymbolAssessment {
     NotRequired,
     Exact {
@@ -1245,9 +1429,29 @@ pub enum SymbolAssessment {
         code: LincCode,
     },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    SymbolAssessment {
+        NotRequired: "not_required",
+        Exact: "exact" {
+            symbol: "symbol",
+            expected_name: "expected_name",
+            actual_name: "actual_name",
+            kind: "kind",
+            decoration: "decoration",
+        },
+        Missing: "missing" { expected_name: "expected_name" },
+        Ambiguous: "ambiguous" { candidates: "candidates" },
+        WrongKind: "wrong_kind" {
+            symbol: "symbol",
+            expected: "expected",
+            actual: "actual",
+        },
+        Rejected: "rejected" { code: "code" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayoutAssessment {
     NotRequired,
     Available {
@@ -1259,9 +1463,17 @@ pub enum LayoutAssessment {
         code: LincCode,
     },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    LayoutAssessment {
+        NotRequired: "not_required",
+        Available: "available" { confidence: "confidence", probe: "probe" },
+        Missing: "missing",
+        Rejected: "rejected" { code: "code" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallableAbiAssessment {
     NotApplicable,
     Confirmed {
@@ -1278,6 +1490,23 @@ pub enum CallableAbiAssessment {
         code: LincCode,
     },
 }
+parc::json_enum! {
+    #[tag = "state"] #[deny_unknown_fields]
+    CallableAbiAssessment {
+        NotApplicable: "not_applicable",
+        Confirmed: "confirmed" {
+            calling_convention: "calling_convention",
+            confidence: "confidence",
+            probe: "probe",
+        },
+        Partial: "partial" {
+            calling_convention: "calling_convention",
+            reason: "reason",
+        },
+        Missing: "missing",
+        Rejected: "rejected" { code: "code" },
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclarationEvidenceInput {
@@ -1291,8 +1520,7 @@ pub struct DeclarationEvidenceInput {
 }
 
 /// Four independent evidence dimensions for one PARC declaration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclarationEvidence {
     declaration: DeclarationId,
     source_fingerprint: SourceFingerprint,
@@ -1301,6 +1529,19 @@ pub struct DeclarationEvidence {
     symbol: SymbolAssessment,
     layout: LayoutAssessment,
     callable_abi: CallableAbiAssessment,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    DeclarationEvidence {
+        declaration: "declaration",
+        source_fingerprint: "source_fingerprint",
+        target_fingerprint: "target_fingerprint",
+        provider: "provider",
+        symbol: "symbol",
+        layout: "layout",
+        callable_abi: "callable_abi",
+    }
 }
 
 impl DeclarationEvidence {

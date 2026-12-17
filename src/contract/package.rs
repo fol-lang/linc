@@ -36,7 +36,7 @@ pub struct LinkAnalysisPackageInput {
 /// Immutable, schema-v2 native evidence package.
 ///
 /// Serialized values must enter through [`super::decode_link_analysis`]; this
-/// type deliberately does not implement `Deserialize`.
+/// type does not implement `FromJson`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkAnalysisPackage {
     schema: SchemaHeader,

@@ -10,12 +10,11 @@ use parc::contract::{
     Architecture, ContentFingerprint, DeclarationId, Endian, Environment, ObjectFormat,
     OperatingSystem, SourceRange, TargetFingerprint, TargetSpec,
 };
-use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
+use parc::json::{self, FromJson, Reader, ToJson, Writer};
 
 use super::{ArtifactFingerprint, ContractError, ProbeEvidenceId, ProviderId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NativeAbi {
     SysV32,
     SysV64,
@@ -35,9 +34,29 @@ pub enum NativeAbi {
     Wasm32,
     Wasm64,
 }
+parc::json_enum! {
+    NativeAbi {
+        SysV32: "sys_v32",
+        SysV64: "sys_v64",
+        Aapcs: "aapcs",
+        Aapcs64: "aapcs64",
+        Win32: "win32",
+        Win64: "win64",
+        RiscV32: "risc_v32",
+        RiscV64: "risc_v64",
+        PowerPc32SysV: "power_pc32_sys_v",
+        PowerPc64ElfV1: "power_pc64_elf_v1",
+        PowerPc64ElfV2: "power_pc64_elf_v2",
+        S390x: "s390x",
+        MipsO32: "mips_o32",
+        MipsN32: "mips_n32",
+        MipsN64: "mips_n64",
+        Wasm32: "wasm32",
+        Wasm64: "wasm64",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LinkerFlavor {
     Gnu,
     Lld,
@@ -45,9 +64,17 @@ pub enum LinkerFlavor {
     Msvc,
     WasmLd,
 }
+parc::json_enum! {
+    LinkerFlavor {
+        Gnu: "gnu",
+        Lld: "lld",
+        Darwin: "darwin",
+        Msvc: "msvc",
+        WasmLd: "wasm_ld",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CrtFlavor {
     Glibc,
     Musl,
@@ -55,10 +82,18 @@ pub enum CrtFlavor {
     Darwin,
     None,
 }
+parc::json_enum! {
+    CrtFlavor {
+        Glibc: "glibc",
+        Musl: "musl",
+        Msvc: "msvc",
+        Darwin: "darwin",
+        None: "none",
+    }
+}
 
 /// Target facts observed from native artifacts and the resolving toolchain.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedTarget {
     target_fingerprint: TargetFingerprint,
     architecture: Architecture,
@@ -70,6 +105,22 @@ pub struct ObservedTarget {
     abi: NativeAbi,
     linker: LinkerFlavor,
     crt: CrtFlavor,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    ObservedTarget {
+        target_fingerprint: "target_fingerprint",
+        architecture: "architecture",
+        operating_system: "operating_system",
+        environment: "environment",
+        object_format: "object_format",
+        endian: "endian",
+        pointer_width: "pointer_width",
+        abi: "abi",
+        linker: "linker",
+        crt: "crt",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,14 +247,22 @@ impl ObservedTarget {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ArtifactKind {
     Object,
     StaticLibrary,
     DynamicLibrary,
     ImportLibrary,
     Framework,
+}
+parc::json_enum! {
+    ArtifactKind {
+        Object: "object",
+        StaticLibrary: "static_library",
+        DynamicLibrary: "dynamic_library",
+        ImportLibrary: "import_library",
+        Framework: "framework",
+    }
 }
 
 impl ArtifactKind {
@@ -218,21 +277,35 @@ impl ArtifactKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderResolution {
     Explicit,
     SearchPath { native_input_index: u32 },
     Dependency { parent: ProviderId },
 }
+parc::json_enum! {
+    #[tag = "kind"] #[deny_unknown_fields]
+    ProviderResolution {
+        Explicit: "explicit",
+        SearchPath: "search_path" { native_input_index: "native_input_index" },
+        Dependency: "dependency" { parent: "parent" },
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProviderProvenance {
     User,
     Toolchain,
     PackageMetadata,
     Transitive,
+}
+parc::json_enum! {
+    ProviderProvenance {
+        User: "user",
+        Toolchain: "toolchain",
+        PackageMetadata: "package_metadata",
+        Transitive: "transitive",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,11 +463,17 @@ pub fn validate_native_inputs(inputs: &[NativeInput]) -> Result<(), ContractErro
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ArtifactSymbolId {
     table_index: u32,
     symbol_index: u64,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    ArtifactSymbolId {
+        table_index: "table_index",
+        symbol_index: "symbol_index",
+    }
 }
 
 impl ArtifactSymbolId {
@@ -414,47 +493,81 @@ impl ArtifactSymbolId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolDirection {
     Exported,
     Imported,
 }
+parc::json_enum! {
+    SymbolDirection {
+        Exported: "exported",
+        Imported: "imported",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolKind {
     Function,
     Data,
     ThreadLocal,
     Unknown,
 }
+parc::json_enum! {
+    SymbolKind {
+        Function: "function",
+        Data: "data",
+        ThreadLocal: "thread_local",
+        Unknown: "unknown",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolBinding {
     Global,
     Weak,
     Local,
 }
+parc::json_enum! {
+    SymbolBinding {
+        Global: "global",
+        Weak: "weak",
+        Local: "local",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolVisibility {
     Default,
     Hidden,
     Protected,
     Internal,
 }
+parc::json_enum! {
+    SymbolVisibility {
+        Default: "default",
+        Hidden: "hidden",
+        Protected: "protected",
+        Internal: "internal",
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolDecoration {
     None,
     LeadingUnderscore,
     Stdcall { stack_bytes: u32 },
     Versioned { version: Vec<u8>, is_default: bool },
     Other { spelling: Vec<u8> },
+}
+parc::json_enum! {
+    #[tag = "kind"] #[deny_unknown_fields]
+    SymbolDecoration {
+        None: "none",
+        LeadingUnderscore: "leading_underscore",
+        Stdcall: "stdcall" { stack_bytes: "stack_bytes" },
+        Versioned: "versioned" { version: "version", is_default: "is_default" },
+        Other: "other" { spelling: "spelling" },
+    }
 }
 
 impl SymbolDecoration {
@@ -501,8 +614,7 @@ pub struct SymbolRecordInput {
     pub archive_member: Option<Vec<u8>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolRecord {
     id: ArtifactSymbolId,
     name: String,
@@ -517,6 +629,25 @@ pub struct SymbolRecord {
     address: Option<u64>,
     section: Option<Vec<u8>>,
     archive_member: Option<Vec<u8>>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    SymbolRecord {
+        id: "id",
+        name: "name",
+        raw_name: "raw_name",
+        version: "version",
+        direction: "direction",
+        kind: "kind",
+        binding: "binding",
+        visibility: "visibility",
+        decoration: "decoration",
+        size: "size",
+        address: "address",
+        section: "section",
+        archive_member: "archive_member",
+    }
 }
 
 impl SymbolRecord {
@@ -631,14 +762,22 @@ pub struct DependencyEdge {
     provenance: DependencyProvenance,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DependencyProvenance {
     DynamicTable,
     ImportTable,
     ArchiveDirective,
     LinkerOption,
     FrameworkMetadata,
+}
+parc::json_enum! {
+    DependencyProvenance {
+        DynamicTable: "dynamic_table",
+        ImportTable: "import_table",
+        ArchiveDirective: "archive_directive",
+        LinkerOption: "linker_option",
+        FrameworkMetadata: "framework_metadata",
+    }
 }
 
 impl DependencyEdge {
@@ -668,8 +807,7 @@ impl DependencyEdge {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InspectionToolKind {
     LincBuiltin,
     ObjectCrate,
@@ -679,9 +817,19 @@ pub enum InspectionToolKind {
     Dumpbin,
     WasmTools,
 }
+parc::json_enum! {
+    InspectionToolKind {
+        LincBuiltin: "linc_builtin",
+        ObjectCrate: "object_crate",
+        LlvmReadObj: "llvm_read_obj",
+        GnuReadelf: "gnu_readelf",
+        GnuNm: "gnu_nm",
+        Dumpbin: "dumpbin",
+        WasmTools: "wasm_tools",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InspectionParserKind {
     Archive,
     Elf,
@@ -690,6 +838,17 @@ pub enum InspectionParserKind {
     Pe,
     Wasm,
     Xcoff,
+}
+parc::json_enum! {
+    InspectionParserKind {
+        Archive: "archive",
+        Elf: "elf",
+        MachO: "mach_o",
+        Coff: "coff",
+        Pe: "pe",
+        Wasm: "wasm",
+        Xcoff: "xcoff",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -865,22 +1024,36 @@ impl SymbolInventory {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiagnosticSeverity {
     Note,
     Warning,
     Error,
 }
+parc::json_enum! {
+    DiagnosticSeverity {
+        Note: "note",
+        Warning: "warning",
+        Error: "error",
+    }
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiagnosticStage {
     Intake,
     ArtifactResolution,
     SymbolInspection,
     LayoutProbe,
     Validation,
+}
+parc::json_enum! {
+    DiagnosticStage {
+        Intake: "intake",
+        ArtifactResolution: "artifact_resolution",
+        SymbolInspection: "symbol_inspection",
+        LayoutProbe: "layout_probe",
+        Validation: "validation",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -950,28 +1123,21 @@ impl FromStr for LincCode {
     }
 }
 
-impl Serialize for LincCode {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(self.as_str())
+impl ToJson for LincCode {
+    fn to_json(&self, out: &mut Writer) {
+        out.write_str(self.as_str());
     }
 }
 
-impl<'de> Deserialize<'de> for LincCode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        String::deserialize(deserializer)?
+impl FromJson for LincCode {
+    fn from_json(input: &mut Reader<'_>) -> json::Result<Self> {
+        String::from_json(input)?
             .parse()
-            .map_err(D::Error::custom)
+            .map_err(json::Error::custom)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DiagnosticEvidenceRef {
     Symbol {
         provider: ProviderId,
@@ -984,9 +1150,16 @@ pub enum DiagnosticEvidenceRef {
         declaration: DeclarationId,
     },
 }
+parc::json_enum! {
+    #[tag = "kind"] #[deny_unknown_fields]
+    DiagnosticEvidenceRef {
+        Symbol: "symbol" { provider: "provider", symbol: "symbol" },
+        Layout: "layout" { declaration: "declaration" },
+        Declaration: "declaration" { declaration: "declaration" },
+    }
+}
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LincDiagnosticContext {
     target_fingerprint: TargetFingerprint,
     source_range: Option<SourceRange>,
@@ -994,6 +1167,17 @@ pub struct LincDiagnosticContext {
     dependency_provider: Option<ProviderId>,
     probe: Option<ProbeEvidenceId>,
     evidence: Option<DiagnosticEvidenceRef>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    LincDiagnosticContext {
+        target_fingerprint: "target_fingerprint",
+        source_range: "source_range",
+        native_input_index: "native_input_index",
+        dependency_provider: "dependency_provider",
+        probe: "probe",
+        evidence: "evidence",
+    }
 }
 
 impl LincDiagnosticContext {
@@ -1052,8 +1236,7 @@ pub struct LincDiagnosticInput {
     pub context: LincDiagnosticContext,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LincDiagnostic {
     code: LincCode,
     severity: DiagnosticSeverity,
@@ -1062,6 +1245,19 @@ pub struct LincDiagnostic {
     declaration: Option<DeclarationId>,
     provider: Option<ProviderId>,
     context: LincDiagnosticContext,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[ser_only]
+    LincDiagnostic {
+        code: "code",
+        severity: "severity",
+        stage: "stage",
+        message: "message",
+        declaration: "declaration",
+        provider: "provider",
+        context: "context",
+    }
 }
 
 impl LincDiagnostic {

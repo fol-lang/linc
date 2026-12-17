@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use serde_json::Error as JsonError;
+use parc::json::{self, Error as JsonError};
 
 use super::{
     package::validate_internal,
@@ -190,14 +190,14 @@ pub fn decode_link_analysis_with_limits(
 
     // Keep payload bytes opaque until kind and schema have been accepted.
     let envelope: RawLinkAnalysisEnvelope =
-        serde_json::from_slice(bytes).map_err(DecodeError::Envelope)?;
+        json::from_slice(bytes).map_err(DecodeError::Envelope)?;
     validate_envelope_header(&envelope.kind, &envelope.schema)?;
 
-    let preflight: serde_json::Value =
-        serde_json::from_str(envelope.payload.get()).map_err(DecodeError::Payload)?;
+    let preflight: json::Value =
+        json::from_str(envelope.payload.get()).map_err(DecodeError::Payload)?;
     validate_unit_variant_shapes(&preflight)?;
     let wire: LinkAnalysisPackageWire =
-        serde_json::from_value(preflight).map_err(DecodeError::Payload)?;
+        json::from_value(preflight).map_err(DecodeError::Payload)?;
     if wire.schema != envelope.schema {
         return Err(DecodeError::PayloadSchema);
     }
@@ -217,7 +217,7 @@ pub fn decode_link_analysis_with_limits(
     Ok(package)
 }
 
-fn validate_unit_variant_shapes(value: &serde_json::Value) -> Result<(), DecodeError> {
+fn validate_unit_variant_shapes(value: &json::Value) -> Result<(), DecodeError> {
     const KIND_UNITS: &[&str] = &[
         "explicit",
         "none",
@@ -237,12 +237,12 @@ fn validate_unit_variant_shapes(value: &serde_json::Value) -> Result<(), DecodeE
     ];
 
     fn walk(
-        value: &serde_json::Value,
+        value: &json::Value,
         kind_units: &[&str],
         state_units: &[&str],
     ) -> Result<(), DecodeError> {
         match value {
-            serde_json::Value::Object(object) => {
+            json::Value::Object(object) => {
                 for (discriminator, units) in [("kind", kind_units), ("state", state_units)] {
                     if let Some(tag) = object.get(discriminator).and_then(|value| value.as_str()) {
                         if units.contains(&tag) && object.len() != 1 {
@@ -256,7 +256,7 @@ fn validate_unit_variant_shapes(value: &serde_json::Value) -> Result<(), DecodeE
                     walk(nested, kind_units, state_units)?;
                 }
             }
-            serde_json::Value::Array(values) => {
+            json::Value::Array(values) => {
                 for nested in values {
                     walk(nested, kind_units, state_units)?;
                 }
@@ -269,14 +269,11 @@ fn validate_unit_variant_shapes(value: &serde_json::Value) -> Result<(), DecodeE
     walk(value, KIND_UNITS, STATE_UNITS)?;
     if let Some(evidence) = value
         .get("declaration_evidence")
-        .and_then(serde_json::Value::as_array)
+        .and_then(json::Value::as_array)
     {
         for declaration in evidence {
             for field in ["layout", "callable_abi"] {
-                let Some(object) = declaration
-                    .get(field)
-                    .and_then(serde_json::Value::as_object)
-                else {
+                let Some(object) = declaration.get(field).and_then(json::Value::as_object) else {
                     continue;
                 };
                 if object.get("state").and_then(|value| value.as_str()) == Some("missing")
@@ -305,7 +302,7 @@ pub fn encode_link_analysis(package: &LinkAnalysisPackage) -> Result<Vec<u8>, En
             recomputed,
         });
     }
-    serde_json::to_vec(&LinkAnalysisEnvelope {
+    json::to_vec(&LinkAnalysisEnvelope {
         kind: LINK_ANALYSIS_KIND,
         schema: package.schema(),
         fingerprint: package.fingerprint(),

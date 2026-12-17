@@ -6,7 +6,7 @@ use parc::contract::{
     ExactInteger, Linkage, ObjectFormat, OperatingSystem, Selection, Signedness,
     SourceDeclarationKind, SourceFingerprint, SourceRange, TargetFingerprint,
 };
-use serde::Deserialize;
+use parc::json;
 
 use super::*;
 
@@ -17,8 +17,7 @@ const PARTIAL_SOURCE_FINGERPRINT: &str =
 const CORPUS_TARGET_FINGERPRINT: &str =
     "ptarget1_b5558b1e4776d5eff233fcfbea32b0068cd5c8f83bacdceaf3f406cc6c9dc4b2";
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct EvidenceSeed {
     ownership: String,
     source_fingerprint: SourceFingerprint,
@@ -28,46 +27,91 @@ struct EvidenceSeed {
     providers: Vec<SeedProvider>,
     ordered_link_inputs: Vec<String>,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    EvidenceSeed {
+        ownership: "ownership",
+        source_fingerprint: "source_fingerprint",
+        record_layouts: "record_layouts",
+        enum_representations: "enum_representations",
+        abi_probe: "abi_probe",
+        providers: "providers",
+        ordered_link_inputs: "ordered_link_inputs",
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct SeedRecordLayout {
     declaration: DeclarationId,
     size_bits: u64,
     alignment_bits: u32,
     fields: Vec<SeedFieldLayout>,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    SeedRecordLayout {
+        declaration: "declaration",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits",
+        fields: "fields",
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct SeedFieldLayout {
     child: ChildId,
     offset_bits: u64,
     size_bits: Option<u64>,
-    #[serde(default)]
     alignment_bits: Option<u32>,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    SeedFieldLayout {
+        child: "child",
+        offset_bits: "offset_bits",
+        size_bits: "size_bits",
+        alignment_bits: "alignment_bits" [default],
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct SeedEnumRepresentation {
     declaration: DeclarationId,
     storage_bits: u64,
     alignment_bits: u32,
     signedness: Signedness,
-    #[serde(default)]
     variants: Vec<SeedEnumVariant>,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    SeedEnumRepresentation {
+        declaration: "declaration",
+        storage_bits: "storage_bits",
+        alignment_bits: "alignment_bits",
+        signedness: "signedness",
+        variants: "variants" [default],
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct SeedEnumVariant {
     child: ChildId,
     value: ExactInteger,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    SeedEnumVariant {
+        child: "child",
+        value: "value",
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct SeedAbiProbe {
     machine: String,
     object_format: String,
@@ -77,14 +121,36 @@ struct SeedAbiProbe {
     linker_flavor: String,
     crt_flavor: String,
 }
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    SeedAbiProbe {
+        machine: "machine",
+        object_format: "object_format",
+        bitness: "bitness",
+        endian: "endian",
+        abi: "abi",
+        linker_flavor: "linker_flavor",
+        crt_flavor: "crt_flavor",
+    }
+}
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct SeedProvider {
     declaration: DeclarationId,
     symbol: String,
     state: String,
     provider: Option<String>,
+}
+parc::json_struct! {
+    #[deny_unknown_fields]
+    #[de_only]
+    SeedProvider {
+        declaration: "declaration",
+        symbol: "symbol",
+        state: "state",
+        provider: "provider",
+    }
 }
 
 struct CorpusFixture {
@@ -232,10 +298,10 @@ fn corpus_is_required_and_ledger_fingerprints_bind_evidence() {
 fn codec_rejects_future_version_before_payload_decode() {
     let fixture = corpus_fixture();
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
-    let mut envelope: serde_json::Value = serde_json::from_slice(&encoded).expect("json");
-    envelope["schema"]["version"] = serde_json::json!(3);
-    envelope["payload"] = serde_json::Value::String("not a package".to_owned());
-    let bytes = serde_json::to_vec(&envelope).expect("json");
+    let mut envelope: json::Value = json::from_slice(&encoded).expect("json");
+    envelope["schema"]["version"] = parc::json!(3);
+    envelope["payload"] = json::Value::String("not a package".to_owned());
+    let bytes = json::to_vec(&envelope).expect("json");
     assert!(matches!(
         decode_link_analysis(&bytes),
         Err(DecodeError::SchemaVersion { found: 3 })
@@ -247,52 +313,47 @@ fn codec_rejects_unknown_fields_at_envelope_payload_and_nested_boundaries() {
     let fixture = corpus_fixture();
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
 
-    let mut unknown_envelope: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
-    unknown_envelope["unexpected"] = serde_json::json!(true);
+    let mut unknown_envelope: json::Value = json::from_slice(&encoded).expect("json envelope");
+    unknown_envelope["unexpected"] = parc::json!(true);
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&unknown_envelope).expect("json")),
+        decode_link_analysis(&json::to_vec(&unknown_envelope).expect("json")),
         Err(DecodeError::Envelope(_))
     ));
 
-    let mut unknown_payload: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
-    unknown_payload["payload"]["unexpected"] = serde_json::json!(true);
+    let mut unknown_payload: json::Value = json::from_slice(&encoded).expect("json envelope");
+    unknown_payload["payload"]["unexpected"] = parc::json!(true);
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&unknown_payload).expect("json")),
+        decode_link_analysis(&json::to_vec(&unknown_payload).expect("json")),
         Err(DecodeError::Payload(_))
     ));
 
-    let mut unknown_artifact: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
-    unknown_artifact["payload"]["inventories"][0]["artifact"]["unexpected"] =
-        serde_json::json!(true);
+    let mut unknown_artifact: json::Value = json::from_slice(&encoded).expect("json envelope");
+    unknown_artifact["payload"]["inventories"][0]["artifact"]["unexpected"] = parc::json!(true);
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&unknown_artifact).expect("json")),
+        decode_link_analysis(&json::to_vec(&unknown_artifact).expect("json")),
         Err(DecodeError::Payload(_))
     ));
 
-    let mut unit_plan: serde_json::Value = serde_json::from_slice(&encoded).expect("json envelope");
+    let mut unit_plan: json::Value = json::from_slice(&encoded).expect("json envelope");
     unit_plan["payload"]["resolved_link_plan"]
         .as_array_mut()
         .expect("plan")
-        .push(serde_json::json!({"kind":"group_start","future":true}));
+        .push(parc::json!({"kind":"group_start","future":true}));
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&unit_plan).expect("json")),
+        decode_link_analysis(&json::to_vec(&unit_plan).expect("json")),
         Err(DecodeError::UnitVariantShape { .. })
     ));
 
-    let mut unit_assessment: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
+    let mut unit_assessment: json::Value = json::from_slice(&encoded).expect("json envelope");
     let evidence = unit_assessment["payload"]["declaration_evidence"]
         .as_array_mut()
         .expect("declaration evidence")
         .iter_mut()
         .find(|evidence| evidence["layout"]["state"] == "not_required")
         .expect("unit layout assessment");
-    evidence["layout"]["future"] = serde_json::json!(true);
+    evidence["layout"]["future"] = parc::json!(true);
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&unit_assessment).expect("json")),
+        decode_link_analysis(&json::to_vec(&unit_assessment).expect("json")),
         Err(DecodeError::UnitVariantShape { .. })
     ));
 }
@@ -301,11 +362,11 @@ fn codec_rejects_unknown_fields_at_envelope_payload_and_nested_boundaries() {
 fn codec_rejects_malformed_stable_diagnostic_codes() {
     let fixture = corpus_fixture();
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
-    let mut malformed: serde_json::Value = serde_json::from_slice(&encoded).expect("json envelope");
+    let mut malformed: json::Value = json::from_slice(&encoded).expect("json envelope");
     malformed["payload"]["diagnostics"]
         .as_array_mut()
         .expect("diagnostics")
-        .push(serde_json::json!({
+        .push(parc::json!({
             "code":"free-form",
             "severity":"error",
             "stage":"validation",
@@ -322,7 +383,7 @@ fn codec_rejects_malformed_stable_diagnostic_codes() {
             }
         }));
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&malformed).expect("json")),
+        decode_link_analysis(&json::to_vec(&malformed).expect("json")),
         Err(DecodeError::Payload(_))
     ));
 }
@@ -352,26 +413,25 @@ fn codec_rejects_diagnostic_class_severity_and_probe_rejection_forgery() {
     diagnostic_input.diagnostics = vec![diagnostic];
     let diagnostic_package =
         LinkAnalysisPackage::try_new(diagnostic_input).expect("package with checked diagnostic");
-    let mut forged_severity: serde_json::Value = serde_json::from_slice(
+    let mut forged_severity: json::Value = json::from_slice(
         &encode_link_analysis(&diagnostic_package).expect("encode diagnostic package"),
     )
     .expect("json");
-    forged_severity["payload"]["diagnostics"][0]["severity"] = serde_json::json!("note");
+    forged_severity["payload"]["diagnostics"][0]["severity"] = parc::json!("note");
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&forged_severity).expect("json")),
+        decode_link_analysis(&json::to_vec(&forged_severity).expect("json")),
         Err(DecodeError::Contract(
             ContractError::DiagnosticSeverityMismatch { .. }
         ))
     ));
 
-    let mut forged_rejection: serde_json::Value = serde_json::from_slice(
-        &encode_link_analysis(&fixture.package).expect("encode probe package"),
-    )
-    .expect("json");
+    let mut forged_rejection: json::Value =
+        json::from_slice(&encode_link_analysis(&fixture.package).expect("encode probe package"))
+            .expect("json");
     forged_rejection["payload"]["abi_probes"][0]["subject_outcomes"][0]["status"] =
-        serde_json::json!({"state":"rejected","code":"LINC-N4100"});
+        parc::json!({"state":"rejected","code":"LINC-N4100"});
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&forged_rejection).expect("json")),
+        decode_link_analysis(&json::to_vec(&forged_rejection).expect("json")),
         Err(DecodeError::Contract(
             ContractError::InvalidProbeRejectionCode { .. }
         ))
@@ -400,18 +460,16 @@ fn codec_rejects_fingerprint_provider_and_canonical_order_forgery() {
     let fixture = corpus_fixture();
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
 
-    let mut mismatched_envelope: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
+    let mut mismatched_envelope: json::Value = json::from_slice(&encoded).expect("json envelope");
     let different = LinkAnalysisFingerprint::from_str(&format!("lanalysis2_{}", "0".repeat(64)))
         .expect("syntactically valid fingerprint");
-    mismatched_envelope["fingerprint"] = serde_json::json!(different.to_string());
+    mismatched_envelope["fingerprint"] = parc::json!(different.to_string());
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&mismatched_envelope).expect("json")),
+        decode_link_analysis(&json::to_vec(&mismatched_envelope).expect("json")),
         Err(DecodeError::EnvelopeFingerprint)
     ));
 
-    let mut forged_provider: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
+    let mut forged_provider: json::Value = json::from_slice(&encoded).expect("json envelope");
     let providers = forged_provider["payload"]["inventories"]
         .as_array()
         .expect("inventories");
@@ -419,19 +477,19 @@ fn codec_rejects_fingerprint_provider_and_canonical_order_forgery() {
     let replacement = providers[1]["artifact"]["provider_id"].clone();
     forged_provider["payload"]["inventories"][0]["artifact"]["provider_id"] = replacement;
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&forged_provider).expect("json")),
+        decode_link_analysis(&json::to_vec(&forged_provider).expect("json")),
         Err(DecodeError::Contract(
             ContractError::ProviderIdMismatch { .. }
         ))
     ));
 
-    let mut reordered: serde_json::Value = serde_json::from_slice(&encoded).expect("json envelope");
+    let mut reordered: json::Value = json::from_slice(&encoded).expect("json envelope");
     reordered["payload"]["inventories"]
         .as_array_mut()
         .expect("inventories")
         .reverse();
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&reordered).expect("json")),
+        decode_link_analysis(&json::to_vec(&reordered).expect("json")),
         Err(DecodeError::Contract(ContractError::NonCanonicalOrder {
             collection: "inventories"
         }))
@@ -442,14 +500,13 @@ fn codec_rejects_fingerprint_provider_and_canonical_order_forgery() {
 fn codec_rejects_unbalanced_groups_and_resource_exhaustion() {
     let fixture = corpus_fixture();
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
-    let mut unbalanced: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("json envelope");
+    let mut unbalanced: json::Value = json::from_slice(&encoded).expect("json envelope");
     unbalanced["payload"]["resolved_link_plan"]
         .as_array_mut()
         .expect("plan")
-        .push(serde_json::json!({ "kind": "group_start" }));
+        .push(parc::json!({ "kind": "group_start" }));
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&unbalanced).expect("json")),
+        decode_link_analysis(&json::to_vec(&unbalanced).expect("json")),
         Err(DecodeError::Contract(ContractError::UnclosedGroups {
             depth: 1
         }))
@@ -1152,13 +1209,13 @@ fn inspection_parser_identity_must_match_the_artifact_container_and_format() {
     ));
 
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
-    let mut forged: serde_json::Value = serde_json::from_slice(&encoded).expect("json");
+    let mut forged: json::Value = json::from_slice(&encoded).expect("json");
     let parsers = forged["payload"]["inventories"][0]["inspection"]["parsers"]
         .as_array_mut()
         .expect("parser identities");
     parsers.truncate(1);
-    parsers[0]["kind"] = serde_json::json!("mach_o");
-    let decode_result = decode_link_analysis(&serde_json::to_vec(&forged).expect("json"));
+    parsers[0]["kind"] = parc::json!("mach_o");
+    let decode_result = decode_link_analysis(&json::to_vec(&forged).expect("json"));
     assert!(
         matches!(
             &decode_result,
@@ -1321,11 +1378,11 @@ fn probe_environment_is_canonical_and_rejects_stored_fingerprint_forgery() {
 
     let fixture = corpus_fixture();
     let encoded = encode_link_analysis(&fixture.package).expect("encode");
-    let mut forged: serde_json::Value = serde_json::from_slice(&encoded).expect("json");
+    let mut forged: json::Value = json::from_slice(&encoded).expect("json");
     forged["payload"]["analysis_policy"]["probe_execution"]["environment"]["fingerprint"] =
-        serde_json::json!(ContentFingerprint::from_content(b"forged-environment").to_string());
+        parc::json!(ContentFingerprint::from_content(b"forged-environment").to_string());
     assert!(matches!(
-        decode_link_analysis(&serde_json::to_vec(&forged).expect("json")),
+        decode_link_analysis(&json::to_vec(&forged).expect("json")),
         Err(DecodeError::Contract(
             ContractError::ProbeEnvironmentFingerprintMismatch { .. }
         ))
@@ -2428,9 +2485,9 @@ fn link_atom_file_name(atom: &LinkAtom) -> Option<String> {
 }
 
 fn evidence_seed() -> EvidenceSeed {
-    let ledger: serde_json::Value =
-        serde_json::from_str(corpus::PRESERVATION_LEDGER_JSON).expect("required ledger JSON");
-    serde_json::from_value(
+    let ledger: json::Value =
+        json::from_str(corpus::PRESERVATION_LEDGER_JSON).expect("required ledger JSON");
+    json::from_value(
         ledger
             .get("linc_evidence_seed")
             .cloned()
@@ -2440,8 +2497,8 @@ fn evidence_seed() -> EvidenceSeed {
 }
 
 fn ledger_source_fingerprint(case_name: &str) -> SourceFingerprint {
-    let ledger: serde_json::Value =
-        serde_json::from_str(corpus::PRESERVATION_LEDGER_JSON).expect("required ledger JSON");
+    let ledger: json::Value =
+        json::from_str(corpus::PRESERVATION_LEDGER_JSON).expect("required ledger JSON");
     ledger["cases"]
         .as_array()
         .expect("ledger cases")
@@ -2454,8 +2511,8 @@ fn ledger_source_fingerprint(case_name: &str) -> SourceFingerprint {
 }
 
 fn ledger_target_fingerprint() -> TargetFingerprint {
-    let ledger: serde_json::Value =
-        serde_json::from_str(corpus::PRESERVATION_LEDGER_JSON).expect("required ledger JSON");
+    let ledger: json::Value =
+        json::from_str(corpus::PRESERVATION_LEDGER_JSON).expect("required ledger JSON");
     ledger["target_fingerprint"]
         .as_str()
         .expect("ledger target fingerprint")

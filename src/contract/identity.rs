@@ -1,6 +1,7 @@
 use std::{fmt, str::FromStr};
 
-use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
+use parc::blake3;
+use parc::json::{self, FromJson, Reader, ToJson, Writer};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdentityParseError {
@@ -35,14 +36,31 @@ fn hash_field(hasher: &mut blake3::Hasher, field: &[u8]) {
     hasher.update(field);
 }
 
-fn encode_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut result = String::with_capacity(64);
-    for byte in bytes {
-        result.push(HEX[(byte >> 4) as usize] as char);
-        result.push(HEX[(byte & 0x0f) as usize] as char);
+/// A prefix followed by the lowercase hex of a 32-byte digest, built on the stack.
+struct PrefixedHex {
+    text: [u8; 80],
+    len: usize,
+}
+
+impl PrefixedHex {
+    fn new(prefix: &str, bytes: &[u8; 32]) -> Self {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut text = [0_u8; 80];
+        let start = prefix.len();
+        text[..start].copy_from_slice(prefix.as_bytes());
+        for (index, byte) in bytes.iter().enumerate() {
+            text[start + index * 2] = HEX[(byte >> 4) as usize];
+            text[start + index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        }
+        Self {
+            text,
+            len: start + 64,
+        }
     }
-    result
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.text[..self.len]).expect("prefix and hex digits are UTF-8")
+    }
 }
 
 fn parse_digest(value: &str, prefix: &'static str) -> Result<[u8; 32], IdentityParseError> {
@@ -89,7 +107,7 @@ macro_rules! identity_type {
 
         impl fmt::Display for $name {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(formatter, "{}{}", $prefix, encode_hex(&self.0))
+                formatter.write_str(PrefixedHex::new($prefix, &self.0).as_str())
             }
         }
 
@@ -101,22 +119,16 @@ macro_rules! identity_type {
             }
         }
 
-        impl Serialize for $name {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                serializer.serialize_str(&self.to_string())
+        impl ToJson for $name {
+            fn to_json(&self, out: &mut Writer) {
+                out.write_str(PrefixedHex::new($prefix, &self.0).as_str());
             }
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let value = String::deserialize(deserializer)?;
-                value.parse().map_err(D::Error::custom)
+        impl FromJson for $name {
+            fn from_json(input: &mut Reader<'_>) -> json::Result<Self> {
+                let value = String::from_json(input)?;
+                value.parse().map_err(json::Error::custom)
             }
         }
     };
