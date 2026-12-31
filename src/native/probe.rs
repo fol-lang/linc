@@ -1297,6 +1297,10 @@ enum ProcessLimit {
     Io(io::Error),
 }
 
+/// How long the output of a finished process may stay open. On a busy machine
+/// its last child, or the thread that reads the output, can take a while.
+const STREAM_CLOSE_WAIT: Duration = Duration::from_secs(2);
+
 fn run_bounded(
     mut command: Command,
     wall_time_millis: u64,
@@ -1348,7 +1352,7 @@ fn run_bounded(
         }
     };
 
-    let close_deadline = Instant::now() + Duration::from_millis(50);
+    let close_deadline = Instant::now() + STREAM_CLOSE_WAIT;
     while (!stdout_thread.is_finished() || !stderr_thread.is_finished())
         && Instant::now() < close_deadline
     {
@@ -1564,6 +1568,24 @@ fn os_units(value: &OsStr) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::contract::DeclarationId;
+
+    #[cfg(unix)]
+    #[test]
+    fn output_that_closes_late_is_kept_and_a_lasting_one_is_refused() {
+        let run = |script: &str| {
+            let mut shell = Command::new("/bin/sh");
+            shell.args(["-c", script]);
+            run_bounded(shell, 10_000, 1024)
+        };
+        let late = run("(sleep 0.4; echo late) & echo early").unwrap();
+        assert!(late.status.success());
+        assert_eq!(late.stdout, b"early\nlate\n");
+
+        assert!(matches!(
+            run("sleep 30 & echo early"),
+            Err(ProcessLimit::UnsafeStreams)
+        ));
+    }
 
     #[test]
     fn include_validation_rejects_traversal_and_shell_spelling() {
